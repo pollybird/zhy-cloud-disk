@@ -2,6 +2,27 @@
 
 本项目遵循 [语义化版本](https://semver.org/lang/zh-CN/)，所有显著变更记录于此。
 
+## v1.3.4（2026-12-05）
+
+> 主题：**数据库备份支持 PostgreSQL**。无破坏性变更、无数据库结构变更；已部署实例升级后可直接使用。
+
+### 新增
+
+- **PostgreSQL 应用内备份**：通过 `pg_dump --clean --if-exists --no-owner --no-privileges --format=plain` 导出纯 SQL，打包、`manifest.json`、SHA-256 校验与远端上传流程与 MySQL / SQLite 完全一致。
+- **PostgreSQL 应用内恢复**：通过 `psql -v ON_ERROR_STOP=1 --single-transaction` 导入，失败自动整包回滚；恢复前同样生成 `pre-restore-<时间戳>.sql` 回滚快照，恢复后清理设置/插件/JWT 缓存并由守护进程重启。
+- **连接信息兼容**：支持 `postgresql://` 与 `postgresql+psycopg2://`，端口默认 5432，密码经 `PGPASSWORD` 传入，连接串中的 `sslmode` 透传为 `PGSSLMODE`；未指定主机时使用本机 Unix socket。
+- **备份页类型展示**：备份列表与恢复记录新增 `PostgreSQL` 标识。
+
+### 变更
+
+- Docker 运行镜像安装 `postgresql-client`（约 +15 MB），容器内改接外部 PostgreSQL 后可直接备份恢复；all-in-one 默认仍使用内置 MariaDB。
+- 手动部署需自行安装 `postgresql-client`，且客户端主版本不得低于数据库服务端（`pg_dump` 的限制）。
+- 业务码 `3606` 的语义收窄为「支持矩阵之外的数据库类型」，PostgreSQL 不再触发。
+
+### 测试
+
+- 新增 PostgreSQL 备份命令与密码注入、`psql` 恢复参数、manifest 校验、游离文件名识别、恢复前回滚快照共 3 组用例；后端测试 20 项（备份模块）全部通过。
+
 ## v1.3.3（2026-10-25）
 
 > 主题：**运行界面缺陷修复**。均为功能验证过程中发现的真实运行问题，无破坏性变更、无数据库结构变更。

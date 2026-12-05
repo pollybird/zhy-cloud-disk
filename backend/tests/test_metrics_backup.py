@@ -4,6 +4,7 @@ SFTP 用 paramiko 在本机临时端口起内嵌 SSH/SFTP 服务；FTP 用标准
 实现最小被动模式服务器。备份恢复往返使用独立的临时 SQLite 应用。
 """
 import io
+import json
 import os
 import shutil
 import socket
@@ -297,15 +298,109 @@ def test_scheduled_prune_keeps_count(iso):
             trigger="schedule").count() == 2
 
 
-def test_postgresql_backup_rejected(iso):
+# ---------------------------------------------------------------------------
+# PostgreSQL 备份/恢复
+# ---------------------------------------------------------------------------
+
+class _Proc:
+    def __init__(self, returncode=0, stderr=b""):
+        self.returncode = returncode
+        self.stderr = stderr
+
+
+def test_postgresql_backup_package(iso, monkeypatch):
+    """PG 备份：命令参数、密码注入、包内文件与 manifest 类型。"""
     original_uri = iso.config["SQLALCHEMY_DATABASE_URI"]
-    iso.config["SQLALCHEMY_DATABASE_URI"] = "postgresql://x/y"
+    iso.config["SQLALCHEMY_DATABASE_URI"] = (
+        "postgresql+psycopg2://pguser:p%40ss@db.example.com:6432/zhycloud?sslmode=require"
+    )
+    captured = {}
+
+    def fake_run(cmd, **kwargs):
+        captured["cmd"] = cmd
+        captured["env"] = kwargs.get("env") or {}
+        out = kwargs.get("stdout")
+        if out is not None and hasattr(out, "write"):
+            out.write(b"-- pg dump\n")
+        return _Proc()
+
+    monkeypatch.setattr(backup_service.shutil, "which", lambda name: f"/usr/bin/{name}")
+    monkeypatch.setattr(backup_service.subprocess, "run", fake_run)
     try:
         with iso.app_context():
-            with pytest.raises(backup_service.BackupError, match="暂不支持"):
-                backup_service.create_backup("manual")
+            rec = backup_service.create_backup("manual")
+            assert rec.db_type == "postgresql"
+            assert "-postgresql" in rec.filename
+            zipp = backup_service.backup_dir() / rec.filename
+            with zipfile.ZipFile(zipp) as z:
+                assert "database.sql" in z.namelist()
+                manifest = json.loads(z.read("manifest.json"))
+                assert manifest["db_type"] == "postgresql"
+        cmd = captured["cmd"]
+        assert cmd[0].endswith("pg_dump")
+        for token in (
+            "-h", "db.example.com", "-p", "6432", "-U", "pguser",
+            "--clean", "--if-exists", "--no-owner", "--no-privileges",
+            "--format=plain", "-d", "zhycloud",
+        ):
+            assert token in cmd
+        assert captured["env"]["PGPASSWORD"] == "p@ss"
+        assert captured["env"]["PGSSLMODE"] == "require"
     finally:
         iso.config["SQLALCHEMY_DATABASE_URI"] = original_uri
+
+
+def test_postgresql_restore_uses_psql(iso, monkeypatch):
+    original_uri = iso.config["SQLALCHEMY_DATABASE_URI"]
+    iso.config["SQLALCHEMY_DATABASE_URI"] = (
+        "postgresql://pguser:p%40ss@127.0.0.1:5432/zhycloud"
+    )
+    seen = {}
+
+    def fake_run(cmd, **kwargs):
+        seen["cmd"] = cmd
+        seen["env"] = kwargs.get("env") or {}
+        seen["stdin"] = kwargs["stdin"].read()
+        return _Proc()
+
+    monkeypatch.setattr(backup_service.shutil, "which", lambda name: f"/usr/bin/{name}")
+    monkeypatch.setattr(backup_service.subprocess, "run", fake_run)
+    try:
+        with iso.app_context():
+            sql = backup_service.backup_dir() / "restore-in.sql"
+            sql.write_bytes(b"-- from backup\n")
+            backup_service._restore_postgresql(sql)
+        assert seen["stdin"] == b"-- from backup\n"
+        assert "--single-transaction" in seen["cmd"]
+        assert "ON_ERROR_STOP=1" in seen["cmd"]
+        assert seen["env"]["PGPASSWORD"] == "p@ss"
+    finally:
+        iso.config["SQLALCHEMY_DATABASE_URI"] = original_uri
+
+
+def test_postgresql_manifest_filename_and_rollback(iso, tmp_path, monkeypatch):
+    assert backup_service._db_type_from_filename(
+        "zhy-backup-20261025-150000-postgresql.zip") == "postgresql"
+
+    sql = tmp_path / "database.sql"
+    sql.write_bytes(b"-- dump\n")
+    (tmp_path / "manifest.json").write_text(json.dumps({
+        "db_type": "postgresql",
+        "db_file": "database.sql",
+        "files": {"database.sql": backup_service._sha256(sql)},
+    }), encoding="utf-8")
+    assert backup_service.verify_package(tmp_path)["db_type"] == "postgresql"
+
+    def fake_snapshot(target):
+        target.write_bytes(b"-- rollback\n")
+
+    monkeypatch.setattr(backup_service, "_snapshot_postgresql", fake_snapshot)
+    with iso.app_context():
+        path = backup_service._pre_restore_rollback("postgresql")
+        assert path is not None
+        assert path.name.startswith("pre-restore-") and path.suffix == ".sql"
+        assert path.read_bytes() == b"-- rollback\n"
+        path.unlink(missing_ok=True)
 
 
 # ---------------------------------------------------------------------------

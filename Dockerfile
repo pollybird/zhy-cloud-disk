@@ -46,6 +46,7 @@ RUN sed -i 's|deb.debian.org|mirrors.tuna.tsinghua.edu.cn|g' /etc/apt/sources.li
     apt-get update && \
     apt-get install -y --no-install-recommends \
         mariadb-server \
+        postgresql-client \
         redis-server \
         nginx \
         supervisor \

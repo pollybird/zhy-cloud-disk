@@ -1,6 +1,6 @@
 # 业务码一览
 
-本页是 zhyCloudDisk 后端**全部在用业务码**的完整清单，比 [API 参考 · 业务错误码总表](./07-API-Reference.md#业务错误码总表) 更全、更细：每码标注 HTTP 状态、含义、典型触发场景与面向前端/客户端开发者的处理建议。全部取值穷举自 v1.3.3 后端源码（`backend/app/utils/errors.py`、`backend/app/utils/response.py`、全部 `api/*.py`、`services/*.py`、`plugins/`、`utils/` 中 240+ 处抛错点），未收录任何代码中不存在的码。
+本页是 zhyCloudDisk 后端**全部在用业务码**的完整清单，比 [API 参考 · 业务错误码总表](./07-API-Reference.md#业务错误码总表) 更全、更细：每码标注 HTTP 状态、含义、典型触发场景与面向前端/客户端开发者的处理建议。全部取值穷举自 v1.3.4 后端源码（`backend/app/utils/errors.py`、`backend/app/utils/response.py`、全部 `api/*.py`、`services/*.py`、`plugins/`、`utils/` 中 240+ 处抛错点），未收录任何代码中不存在的码。
 
 ## 本页内容
 
@@ -220,7 +220,7 @@
 | 3603 | 400 | 远端连接失败/认证失败 | SFTP/FTP 主机、端口、账号、密码或目录配置错误 | 先调 `POST /api/admin/backup/test-connection` 预检，修正远端配置 |
 | 3604 | 404 | 备份不存在 | `record_id` 错误或备份已被删除 | 刷新备份列表 |
 | 3605 | 400 | 备份包校验失败（坏包/被篡改）/ 未提供备份来源 | 恢复包缺 manifest 或 SHA-256 不符；restore 请求未带 `file`/`backup_id`/`remote_filename` | 重新导出完整备份包；恢复请求补全三者之一 |
-| 3606 | 400 | 数据库类型暂不支持（PostgreSQL） | 对不受支持的数据库执行备份/恢复 | 参见 [数据库支持矩阵](./06-Backup-Restore.md#数据库支持矩阵) 选择受支持数据库 |
+| 3606 | 400 | 数据库类型暂不支持 | 对支持矩阵之外的数据库执行备份/恢复 | 参见 [数据库支持矩阵](./06-Backup-Restore.md#数据库支持矩阵) 选择受支持数据库 |
 | 3607 | 400 | 未勾选恢复风险确认 | restore 请求 `confirm` 不为 `true` | 前端弹出二次确认框，用户确认后携带 `confirm=true` 重发 |
 
 ## 系统设置

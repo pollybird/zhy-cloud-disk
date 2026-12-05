@@ -1,6 +1,6 @@
 """备份恢复服务（1.3.0）。
 
-备份内容：数据库（MySQL 逻辑导出 / SQLite 在线一致性快照）+ 安装配置，
+备份内容：数据库（MySQL / PostgreSQL 逻辑导出、SQLite 在线一致性快照）+ 安装配置，
 **不含文件实体**。统一先在本地 storage/backups 打包，再按目标落地：
 
 - local：zip 保留在本地备份目录；
@@ -71,6 +71,13 @@ def _backup_filename(db_type: str, now: datetime | None = None) -> str:
         candidate = _name(seq)
         seq += 1
     return candidate
+
+
+def _db_type_from_filename(filename: str) -> str:
+    for db_type in ("postgresql", "sqlite", "mysql"):
+        if f"-{db_type}" in filename:
+            return db_type
+    return ""
 
 
 def _parse_backup_time(filename: str) -> datetime | None:
@@ -569,13 +576,103 @@ def _restore_mysql(sql_path: Path) -> None:
         )
 
 
+def _postgres_parts() -> dict:
+    from sqlalchemy.engine import make_url
+
+    url = make_url(current_app.config["SQLALCHEMY_DATABASE_URI"])
+    query = dict(url.query)
+    return {
+        "host": url.host,  # None 表示使用本机 Unix socket
+        "port": url.port or 5432,
+        "user": url.username or "postgres",
+        "password": url.password or "",
+        "database": url.database or "zhycloud",
+        "sslmode": query.get("sslmode") or "",
+    }
+
+
+def _postgres_env(parts: dict) -> dict:
+    env = dict(os.environ)
+    if parts["password"]:
+        env["PGPASSWORD"] = parts["password"]
+    if parts["sslmode"]:
+        env["PGSSLMODE"] = parts["sslmode"]
+    return env
+
+
+def _postgres_conn_args(parts: dict) -> list[str]:
+    args: list[str] = []
+    if parts["host"]:
+        args += ["-h", parts["host"]]
+    args += ["-p", str(parts["port"]), "-U", parts["user"]]
+    return args
+
+
+def _snapshot_postgresql(target: Path) -> None:
+    parts = _postgres_parts()
+    dump_bin = _resolve_binary("pg_dump")
+    cmd = [
+        dump_bin, *_postgres_conn_args(parts),
+        "--clean", "--if-exists", "--no-owner", "--no-privileges",
+        "--format=plain", "-d", parts["database"],
+    ]
+    try:
+        with open(target, "wb") as f:
+            proc = subprocess.run(
+                cmd, stdout=f, stderr=subprocess.PIPE,
+                env=_postgres_env(parts), timeout=DUMP_TIMEOUT,
+            )
+    except subprocess.TimeoutExpired as e:
+        raise BackupError("数据库导出超时") from e
+    except OSError as e:
+        raise BackupError(f"数据库导出执行失败：{e}") from e
+    if proc.returncode != 0:
+        raise BackupError(
+            f"数据库导出失败（{proc.returncode}）：{proc.stderr.decode('utf-8', 'ignore')[:300]}"
+        )
+
+
+def _restore_postgresql(sql_path: Path) -> None:
+    parts = _postgres_parts()
+    client_bin = _resolve_binary("psql")
+    cmd = [
+        client_bin, *_postgres_conn_args(parts),
+        "-v", "ON_ERROR_STOP=1", "--single-transaction", "-d", parts["database"],
+    ]
+    # 导入脚本带 DROP，必须先释放本进程 SQLAlchemy 连接池，避免旧连接占用
+    # 表锁导致导入等待；其他 worker 的连接由恢复后的进程重启兜底。
+    try:
+        db.session.remove()
+        db.engine.dispose()
+    except Exception:
+        pass
+    try:
+        with open(sql_path, "rb") as f:
+            proc = subprocess.run(
+                cmd, stdin=f, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+                env=_postgres_env(parts), timeout=DUMP_TIMEOUT,
+            )
+    except subprocess.TimeoutExpired as e:
+        raise BackupError("数据库导入超时") from e
+    except OSError as e:
+        raise BackupError(f"数据库导入执行失败：{e}") from e
+    if proc.returncode != 0:
+        raise BackupError(
+            f"数据库导入失败（{proc.returncode}）：{proc.stderr.decode('utf-8', 'ignore')[:300]}"
+        )
+
+
 def _snapshot_database(target: Path, db_type: str) -> None:
     if db_type == "sqlite":
         _snapshot_sqlite(target)
     elif db_type == "mysql":
         _snapshot_mysql(target)
+    elif db_type == "postgresql":
+        _snapshot_postgresql(target)
     else:
-        raise BackupError(f"暂不支持 {db_type} 数据库的备份恢复（v1.3.0 仅支持 SQLite/MySQL）")
+        raise BackupError(
+            f"暂不支持 {db_type} 数据库的备份恢复（仅支持 SQLite/MySQL/PostgreSQL）"
+        )
 
 
 def _sha256(path: Path) -> str:
@@ -667,8 +764,6 @@ def create_backup(trigger: str = "manual") -> BackupRecord:
     work_dir = None
     try:
         db_type = _db_type()
-        if db_type == "postgresql":
-            raise BackupError("暂不支持 PostgreSQL 数据库的备份恢复（v1.3.0 仅支持 SQLite/MySQL）")
         filename = _backup_filename(db_type)
         local_zip = backup_dir() / filename
 
@@ -798,7 +893,7 @@ def list_backups() -> list[dict]:
             "id": None,
             "filename": name,
             "file_size": item["size"],
-            "db_type": "sqlite" if "-sqlite" in name else ("mysql" if "-mysql" in name else ""),
+            "db_type": _db_type_from_filename(name),
             "trigger": "manual",
             "status": "done",
             "location": uploader.location,
@@ -887,7 +982,7 @@ def verify_package(extract_dir: Path) -> dict:
         raise BackupError(f"manifest.json 解析失败：{e}") from e
     db_file = manifest.get("db_file")
     db_type = manifest.get("db_type")
-    if not db_file or db_type not in ("sqlite", "mysql"):
+    if not db_file or db_type not in ("sqlite", "mysql", "postgresql"):
         raise BackupError("manifest 中的数据库信息无效")
     db_path = extract_dir / db_file
     if not db_path.is_file():
@@ -920,6 +1015,10 @@ def _pre_restore_rollback(db_type: str) -> Path | None:
             rollback = instance_dir / f"pre-restore-{stamp}.sql"
             _snapshot_mysql(rollback)
             return rollback
+        if db_type == "postgresql":
+            rollback = instance_dir / f"pre-restore-{stamp}.sql"
+            _snapshot_postgresql(rollback)
+            return rollback
     except BackupError as e:
         current_app.logger.warning("恢复前回滚备份失败（继续恢复）：%s", e)
     return None
@@ -946,8 +1045,10 @@ def restore_from_package(zip_path: Path) -> dict:
         if db_type == "sqlite":
             db_path = work_dir / manifest["db_file"]
             _restore_sqlite(db_path)
-        else:
+        elif db_type == "mysql":
             _restore_mysql(work_dir / manifest["db_file"])
+        else:
+            _restore_postgresql(work_dir / manifest["db_file"])
 
         _restore_installed_config(work_dir)
 

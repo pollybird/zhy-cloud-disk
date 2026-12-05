@@ -180,7 +180,7 @@ npm run build  # 生产构建，输出到 dist/
   - **本地服务器**：备份保存在服务器 `storage/backups/`。
   - **远端服务器**：支持 **SFTP（推荐）/ FTP** 协议，需填写服务器 IP / 域名、端口（SFTP 默认 22、FTP 默认 21）、用户名、密码与远端目录；密码经 **Fernet 加密**后入库，界面永不回传明文，留空提交表示不修改。可点击「测试连接」先验证再保存；远端目录不存在时自动逐级创建；上传失败自动保留本地包。
 - **恢复**：可直接用服务器上的备份记录、游离本地文件、远端文件名，或在备份恢复页**上传 zip 备份包**恢复。恢复前强制勾选风险确认，恢复前自动生成 pre-restore 回滚快照；恢复成功 2 秒后进程自动退出，由 Docker（内置 supervisor）/ systemd / supervisor 守护自动拉起。
-- 支持 **SQLite 与 MySQL**（含 Docker 内置 MariaDB，自动适配 `mariadb-dump` / `mysqldump`）；PostgreSQL 备份恢复暂不支持并会明确提示。
+- 支持 **SQLite、MySQL / MariaDB 与 PostgreSQL**（MySQL 自动适配 `mariadb-dump` / `mysqldump`；PostgreSQL 使用 `pg_dump` 导出纯 SQL、`psql --single-transaction` 导入，需服务器安装 `postgresql-client`，Docker 镜像已内置）。
 - Docker 部署建议同时备份三个数据卷：`app-mysql`（数据库）、`app-storage`（文件实体与本地备份包）、`app-instance`（安装配置）。
 
 ## 桌面同步客户端（client/）

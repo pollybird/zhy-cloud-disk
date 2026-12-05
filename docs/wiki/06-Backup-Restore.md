@@ -94,6 +94,7 @@ zhy-backup-<db_type>-<时间戳>.zip
 4. **执行恢复**：
    - SQLite：直接替换实例目录数据库文件；
    - MySQL/MariaDB：导入 dump 前统一释放 SQLAlchemy 连接池，避免本进程连接池持有**表元数据锁（MDL）**导致导入 worker 超时（v1.3.0 修复）；
+   - PostgreSQL：同样先释放连接池，再以 `psql --single-transaction` 导入，失败自动整包回滚（v1.3.4 支持）；
    - 恢复后自动清理 Redis 中旧的设置/插件/JWT 吊销缓存，防止旧缓存覆盖回滚数据。
 5. **恢复安装配置**：回写 `config.installed.json`。
 6. **进程自动退出**：响应发出后 **2 秒**进程退出（`schedule_exit(2.0)`），由守护进程拉起：
@@ -107,7 +108,8 @@ zhy-backup-<db_type>-<时间戳>.zip
 |--------|------|------|------|
 | SQLite | ✅ | ✅ | 快照为库文件直接打包 |
 | MySQL / MariaDB | ✅ | ✅ | 自动适配 `mariadb-dump` / `mysqldump`（优先找 mariadb-dump）；Docker 内置 MariaDB 11 已验证 |
-| PostgreSQL | ❌ | ❌ | 明确返回「暂不支持 PostgreSQL 数据库的备份恢复（v1.3.0 仅支持 SQLite/MySQL）」（业务码 `3606`），不会误操作 |
+| PostgreSQL | ✅ | ✅ | `pg_dump --clean --if-exists` 导出纯 SQL，`psql --single-transaction` 导入；需服务器安装 `postgresql-client`，且客户端主版本 ≥ 服务端（Docker 运行镜像已内置） |
+| 其他类型 | ❌ | ❌ | 未知数据库类型返回「暂不支持 … 数据库的备份恢复」（业务码 `3606`），不会误操作 |
 
 ## 三数据卷备份建议
 
@@ -131,7 +133,7 @@ docker run --rm -v zhy-storage:/data -v $(pwd):/backup alpine \
 ## 恢复演练与运维建议
 
 - **定期演练**：备份的可用性只有恢复才能验证。建议季度性在测试环境用最新备份包走一遍「上传 zip 恢复」，确认 manifest/SHA-256 校验通过、服务自动拉起、设置与用户数据回滚正确。
-- **pre-restore 快照的用途**：恢复前自动在实例目录生成 `pre-restore-<时间戳>.db`（SQLite）或 `pre-restore-<时间戳>.sql`（MySQL）。恢复结果不符合预期时，可用该快照手工回滚（SQLite 替换文件；MySQL 重新导入 SQL）后重启服务。
+- **pre-restore 快照的用途**：恢复前自动在实例目录生成 `pre-restore-<时间戳>.db`（SQLite）或 `pre-restore-<时间戳>.sql`（MySQL / PostgreSQL）。恢复结果不符合预期时，可用该快照手工回滚（SQLite 替换文件；MySQL / PostgreSQL 重新导入 SQL）后重启服务。
 - **恢复期间的写入**：恢复会覆盖数据库，务必在低峰期执行，并提前告知用户暂停上传；恢复后 Redis 旧缓存已被自动清理，无需手工处理。
 - **本地备份目录也在存储卷里**：`storage/backups/` 位于 `app-storage` 卷，即「本地备份」与文件实体同盘。若担心单点故障，请配置远端 SFTP/FTP 目标，或把本地备份再同步到异地。
 - **多 worker 注意**：gunicorn 多进程部署下备份任务有「运行中」互斥（`3601`），任务本身幂等；恢复必须由单一进程完成（进程退出由守护拉起属于设计行为，不要在恢复中 kill -9）。
@@ -144,7 +146,9 @@ docker run --rm -v zhy-storage:/data -v $(pwd):/backup alpine \
 | 备份/测试连接失败提示连接类错误 | `3603` | 检查主机/端口/账号密码、防火墙；SFTP 需密码认证；FTP 不加密仅限可信内网 |
 | 恢复时提示备份不存在 | `3604` | 记录 ID 错误或远端文件已被清理；改用「上传 zip」方式 |
 | 「备份包校验失败/非法」 | `3605` | zip 损坏或被修改；manifest/SHA-256 校验不通过，换包 |
-| 「暂不支持 PostgreSQL…」 | `3606` | 用 MySQL/MariaDB 或 SQLite 部署，或自行用 `pg_dump` 做外部备份 |
+| 「暂不支持 … 数据库」 | `3606` | 数据库类型不在支持矩阵内；改用 SQLite / MySQL / PostgreSQL |
+| PostgreSQL 备份提示缺少备份工具 | — | 安装 `postgresql-client`（提供 `pg_dump` / `psql`），并保证客户端版本不低于服务端 |
+| PostgreSQL 导出报版本不匹配 | — | 升级服务器上的 `pg_dump` 至 ≥ 数据库服务端主版本 |
 | 恢复按钮点击无确认生效 | `3607` | 必须勾选风险确认（`confirm=true`） |
 | 恢复后服务没起来 | — | 检查是否裸机前台运行（无守护不自动拉起），手动重启即可 |
 | 恢复后文件打不开 | — | 只恢复了元数据未恢复文件实体；用配套的 `app-storage` 快照还原 |

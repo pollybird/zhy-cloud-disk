@@ -158,6 +158,7 @@ const restoreTarget = ref(null)
 
 function dbLabel(t) {
   if (t === 'mysql') return 'MySQL'
+  if (t === 'postgresql') return 'PostgreSQL'
   if (t === 'sqlite') return 'SQLite'
   return t || '未知'
 }

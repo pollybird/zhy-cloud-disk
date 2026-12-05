@@ -19,12 +19,16 @@
         <el-form label-position="top">
           <el-form-item label="服务器地址">
             <el-input
-              v-model="serverUrl"
-              placeholder="http://192.168.1.10:8080"
+              v-model="serverHost"
+              placeholder="192.168.1.10:8080"
               clearable
+              @input="onHostInput"
             >
               <template #prepend>
-                <el-icon><Link /></el-icon>
+                <el-select v-model="protocol" class="protocol-select">
+                  <el-option label="http://" value="http" />
+                  <el-option label="https://" value="https" />
+                </el-select>
               </template>
             </el-input>
           </el-form-item>
@@ -108,17 +112,22 @@
 </template>
 
 <script setup>
-import { ref } from 'vue'
+import { computed, ref } from 'vue'
 import { useRouter } from 'vue-router'
 import { ElMessage } from 'element-plus'
-import { Link, FolderOpened } from '@element-plus/icons-vue'
+import { FolderOpened } from '@element-plus/icons-vue'
 import { useSettingsStore } from '../stores/settings.js'
 
 const router = useRouter()
 const store = useSettingsStore()
 
 const step = ref(0)
-const serverUrl = ref('http://127.0.0.1:5000')
+const protocol = ref('http')
+const serverHost = ref('')
+const serverUrl = computed(() => {
+  const host = serverHost.value.trim().replace(/\/+$/, '')
+  return host ? `${protocol.value}://${host}` : ''
+})
 const username = ref('')
 const password = ref('')
 const syncPath = ref('')
@@ -127,6 +136,15 @@ const autoStart = ref(true)
 const testing = ref(false)
 const logging = ref(false)
 const finishing = ref(false)
+
+// 允许直接粘贴完整地址：自动识别协议并把剩余部分填入输入框
+function onHostInput(value) {
+  const m = /^(https?):\/\/(.*)$/i.exec(String(value || '').trim())
+  if (m) {
+    protocol.value = m[1].toLowerCase()
+    serverHost.value = m[2].replace(/\/+$/, '')
+  }
+}
 
 async function testConnection() {
   if (!serverUrl.value) {
@@ -219,5 +237,8 @@ async function finish() {
 .step-nav {
   text-align: center;
   margin-top: 16px;
+}
+.protocol-select {
+  width: 100px;
 }
 </style>

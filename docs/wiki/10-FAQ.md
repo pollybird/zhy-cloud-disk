@@ -39,7 +39,7 @@ docker run -d --name zhy-cloud-disk -p 8080:80 \
 
 - SQLite：零配置，适合个人/小团队；
 - MySQL/MariaDB：推荐生产，**备份恢复功能开箱即用**；
-- PostgreSQL：可运行，但**应用内备份恢复暂不支持**（见 Q14），需自建 `pg_dump` 备份方案。
+- PostgreSQL：可运行，且 v1.3.4 起支持应用内备份恢复（需 `postgresql-client`，见 Q14）。
 
 ### Q5：公网部署要注意什么？
 
@@ -81,9 +81,9 @@ JWT access token 默认 2 小时、refresh token 30 天；客户端遇 401 会**
 
 默认进入回收站（个人/部门各自独立）保留 30 天。**关闭开关只影响新删除**（直接硬删除），**不清毁回收站存量**，重新打开即可看到历史数据。历史版本开关同理。回收站条目到期由每小时任务自动彻底清除。
 
-### Q14：为什么 PostgreSQL 的备份恢复不支持？
+### Q14：PostgreSQL 部署能用应用内备份吗？
 
-备份依赖数据库快照工具，v1.3.0 实现了 SQLite（文件快照）与 MySQL/MariaDB（`mariadb-dump`/`mysqldump` 自动适配）；PostgreSQL 的 `pg_dump`/`psql` 恢复链路尚未实现，系统会明确返回「暂不支持 PostgreSQL 数据库的备份恢复」（业务码 `3606`），不会误操作。PG 用户请自建 `pg_dump` 定时任务，并同样做好文件实体备份。
+可以（v1.3.4 起）。备份通过 `pg_dump` 导出纯 SQL（含 `DROP … IF EXISTS`，不含所有者与授权语句），恢复通过 `psql --single-transaction` 整包导入，失败自动回滚。使用前提是服务器安装 `postgresql-client`（提供 `pg_dump` / `psql`），且客户端主版本不低于数据库服务端；Docker 运行镜像已内置该客户端。若客户端缺失或版本过低，接口会返回明确错误（`3606` 或「缺少备份工具」），不会误操作。
 
 ### Q15：部门网盘开关在哪改？
 
