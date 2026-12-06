@@ -27,7 +27,7 @@ jobs:
           - os: macos-latest
             platform: macos
             script: package:mac
-          - os: ubuntu-latest
+          - os: ubuntu-22.04
             platform: linux
             script: package:linux
     env:
