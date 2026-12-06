@@ -52,6 +52,12 @@ RUN sed -i 's|deb.debian.org|mirrors.tuna.tsinghua.edu.cn|g' /etc/apt/sources.li
         supervisor \
         && rm -rf /var/lib/apt/lists/*
 
+# M-5：创建低权限运行账号（应用进程不以 root 运行），并准备 Redis 运行目录
+RUN groupadd --gid 10001 zhy && \
+    useradd --uid 10001 --gid 10001 --no-create-home --shell /usr/sbin/nologin zhy && \
+    mkdir -p /run/redis && \
+    chown -R redis:redis /run/redis /var/log/redis /var/lib/redis
+
 # 从 Stage 1 拷贝 Python 依赖
 COPY --from=backend-build /usr/local/lib/python3.12/site-packages /usr/local/lib/python3.12/site-packages
 COPY --from=backend-build /usr/local/bin/gunicorn /usr/local/bin/gunicorn
@@ -76,14 +82,11 @@ bind-address=127.0.0.1\n' > /etc/mysql/mariadb.conf.d/50-docker.cnf && \
     # 初始化 MySQL 数据目录
     mysql_install_db --user=mysql --datadir=/var/lib/mysql
 
-# ---- MySQL 初始化脚本（容器启动时执行一次） ----
-RUN printf '#!/bin/bash\n\
-set -e\n\
-until mysqladmin ping --silent 2>/dev/null; do sleep 1; done\n\
-mysql -u root -e "ALTER USER '"'"'root'"'"'@'"'"'localhost'"'"' IDENTIFIED VIA mysql_native_password; FLUSH PRIVILEGES;" 2>/dev/null || true\n\
-mysql -u root -e "CREATE DATABASE IF NOT EXISTS zhycloud CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci;" 2>/dev/null || true\n\
-touch /tmp/mysql-init-done\n\
-' > /app/mysql-init.sh && chmod +x /app/mysql-init.sh
+# ---- 容器启动脚本（入口属主修正 / MySQL 初始化 / gunicorn 启动包装） ----
+COPY docker/entrypoint.sh /app/docker-entrypoint.sh
+COPY docker/mysql-init.sh /app/mysql-init.sh
+COPY docker/gunicorn.sh /app/docker-gunicorn.sh
+RUN chmod 755 /app/docker-entrypoint.sh /app/mysql-init.sh /app/docker-gunicorn.sh
 
 # ---- nginx 配置 ----
 RUN printf 'server {\n\
@@ -141,6 +144,7 @@ logfile_maxbytes=0\n\
 \n\
 [program:mysql]\n\
 command=/usr/bin/mysqld_safe\n\
+priority=10\n\
 autostart=true\n\
 autorestart=true\n\
 stdout_logfile=/dev/stdout\n\
@@ -150,25 +154,8 @@ stderr_logfile_maxbytes=0\n\
 \n\
 [program:redis]\n\
 command=/usr/bin/redis-server /etc/redis/redis.conf\n\
-autostart=true\n\
-autorestart=true\n\
-stdout_logfile=/dev/stdout\n\
-stdout_logfile_maxbytes=0\n\
-stderr_logfile=/dev/stderr\n\
-stderr_logfile_maxbytes=0\n\
-\n\
-[program:nginx]\n\
-command=nginx -g "daemon off;"\n\
-autostart=true\n\
-autorestart=true\n\
-stdout_logfile=/dev/stdout\n\
-stdout_logfile_maxbytes=0\n\
-stderr_logfile=/dev/stderr\n\
-stderr_logfile_maxbytes=0\n\
-\n\
-[program:gunicorn]\n\
-command=gunicorn -w 1 -b 127.0.0.1:5000 --access-logfile - --error-logfile - wsgi:application\n\
-directory=/app\n\
+user=redis\n\
+priority=10\n\
 autostart=true\n\
 autorestart=true\n\
 stdout_logfile=/dev/stdout\n\
@@ -178,17 +165,40 @@ stderr_logfile_maxbytes=0\n\
 \n\
 [program:mysql-init]\n\
 command=bash -c "/app/mysql-init.sh && tail -f /dev/null"\n\
+priority=20\n\
 autostart=true\n\
 autorestart=false\n\
 stdout_logfile=/dev/stdout\n\
 stdout_logfile_maxbytes=0\n\
 stderr_logfile=/dev/stderr\n\
+stderr_logfile_maxbytes=0\n\
+\n\
+[program:nginx]\n\
+command=nginx -g "daemon off;"\n\
+priority=20\n\
+autostart=true\n\
+autorestart=true\n\
+stdout_logfile=/dev/stdout\n\
+stdout_logfile_maxbytes=0\n\
+stderr_logfile=/dev/stderr\n\
+stderr_logfile_maxbytes=0\n\
+\n\
+[program:gunicorn]\n\
+command=/app/docker-gunicorn.sh\n\
+directory=/app\n\
+user=zhy\n\
+priority=30\n\
+autostart=true\n\
+autorestart=true\n\
+stdout_logfile=/dev/stdout\n\
+stdout_logfile_maxbytes=0\n\
+stderr_logfile=/dev/stderr\n\
 stderr_logfile_maxbytes=0\n' > /etc/supervisor/conf.d/zhy.conf
 
-RUN mkdir -p /app/instance /app/storage
+RUN mkdir -p /app/instance /app/storage && chown -R zhy:zhy /app
 
 VOLUME ["/app/storage", "/app/instance", "/var/lib/mysql"]
 
 EXPOSE 80
 
-CMD ["/usr/bin/supervisord", "-c", "/etc/supervisor/conf.d/zhy.conf"]
+CMD ["/app/docker-entrypoint.sh"]

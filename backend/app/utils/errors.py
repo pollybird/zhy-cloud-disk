@@ -8,18 +8,31 @@ from .response import fail
 class ApiError(Exception):
     """业务异常基类，返回统一响应结构。"""
 
-    def __init__(self, msg: str, code: int = 1, http_status: int = 400, data=None):
+    def __init__(
+        self,
+        msg: str,
+        code: int = 1,
+        http_status: int = 400,
+        data=None,
+        headers: dict | None = None,
+    ):
         super().__init__(msg)
         self.msg = msg
         self.code = code
         self.http_status = http_status
         self.data = data
+        self.headers = headers or {}
 
 
 def register_error_handlers(app: Flask) -> None:
     @app.errorhandler(ApiError)
     def _handle_api_error(e: ApiError):
-        return fail(e.msg, code=e.code, http_status=e.http_status, data=e.data)
+        response, status = fail(
+            e.msg, code=e.code, http_status=e.http_status, data=e.data
+        )
+        for name, value in e.headers.items():
+            response.headers[name] = value
+        return response, status
 
     @app.errorhandler(404)
     def _handle_404(e):

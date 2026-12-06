@@ -115,6 +115,9 @@
       <el-checkbox v-model="acknowledged" class="ack">
         我已确认备份包可信，并知悉当前数据将被覆盖
       </el-checkbox>
+      <el-checkbox v-model="trustUnsigned" class="ack">
+        信任旧版未签名备份包（仅 1.3.4 及更早版本生成）
+      </el-checkbox>
       <template #footer>
         <el-button @click="dialogVisible = false">取消</el-button>
         <el-button
@@ -152,6 +155,7 @@ let pollTimer = null
 const uploadRef = ref()
 const dialogVisible = ref(false)
 const acknowledged = ref(false)
+const trustUnsigned = ref(false)
 const restoring = ref(false)
 // 待恢复目标：{ kind: 'record', row } | { kind: 'remote', filename } | { kind: 'file', file }
 const restoreTarget = ref(null)
@@ -261,6 +265,7 @@ async function onDelete(row) {
 function askRestore(row) {
   restoreTarget.value = { kind: row.id ? 'record' : 'remote', row }
   acknowledged.value = false
+  trustUnsigned.value = false
   dialogVisible.value = true
 }
 
@@ -274,6 +279,7 @@ function onFilePicked(uploadFile) {
   }
   restoreTarget.value = { kind: 'file', file, name: file.name }
   acknowledged.value = false
+  trustUnsigned.value = false
   dialogVisible.value = true
   uploadRef.value?.clearFiles?.()
 }
@@ -283,11 +289,17 @@ async function confirmRestore() {
   try {
     const target = restoreTarget.value
     if (target.kind === 'file') {
-      await restoreBackupUpload(target.file)
+      await restoreBackupUpload(target.file, undefined, trustUnsigned.value)
     } else if (target.kind === 'record') {
-      await restoreBackup({ backup_id: target.row.id })
+      await restoreBackup({
+        backup_id: target.row.id,
+        allow_unsigned: trustUnsigned.value,
+      })
     } else {
-      await restoreBackup({ remote_filename: target.row.filename })
+      await restoreBackup({
+        remote_filename: target.row.filename,
+        allow_unsigned: trustUnsigned.value,
+      })
     }
     dialogVisible.value = false
     ElMessage.success('恢复成功，服务将在约 2 秒后自动重启，如页面无响应请手动刷新')

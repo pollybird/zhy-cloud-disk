@@ -35,7 +35,7 @@
 | `ZHY_ADMIN_USERNAME` | — | 超管用户名（与 `ZHY_ADMIN_PASSWORD` 同时设置时触发静默安装） |
 | `ZHY_ADMIN_PASSWORD` | —（**必填**） | 超管密码。v1.3.2 起强制强度：8–64 位且含字母与数字，拒绝弱口令集合与 `admin` 前缀（`2011`）；Docker Compose 未设置该变量时直接拒绝启动 |
 | `ZHY_ADMIN_EMAIL` | — | 超管邮箱 |
-| `ZHY_DATABASE_URL` | SQLite（`instance/preinstall.db`） | SQLAlchemy 连接串；Docker 模式自动使用内置 MySQL（`mysql+pymysql://root@127.0.0.1:3306/zhycloud`） |
+| `ZHY_DATABASE_URL` | SQLite（`instance/preinstall.db`） | SQLAlchemy 连接串；Docker 模式自动使用内置 MySQL 的最小权限账号 `zhy`（随机密码存于容器内 `instance/.mysql-app`，由启动脚本注入） |
 | `ZHY_REDIS_URL` | 空（内存缓存） | Redis 连接串；Docker 模式自动使用 `redis://127.0.0.1:6379/0` |
 | `ZHY_DEPARTMENT_DRIVE` | `false`（代码默认） | 静默安装时是否开启部门共享网盘（`true`/`false`）。**注意**：docker compose/.env.example 模板默认 `true`；仅首次安装生效，启动时从设置读取 |
 | `ZHY_ALLOW_REGISTER` | `false` | 是否开放游客注册（安装后数据库设置优先） |
@@ -44,8 +44,8 @@
 
 | 变量 | 默认值 | 说明 |
 |------|--------|------|
-| `ZHY_SECRET_KEY` | 开发占位串 | Flask SECRET_KEY；未显式设置时安装向导生成随机值写入安装配置 |
-| `ZHY_JWT_SECRET_KEY` | 开发占位串 | JWT 签名密钥；同上由安装向导生成 |
+| `ZHY_SECRET_KEY` | 进程内随机值 | Flask SECRET_KEY；未显式设置时为一次性随机值，安装向导生成强随机值写入安装配置（已安装实例要求 ≥32 位，否则拒绝启动） |
+| `ZHY_JWT_SECRET_KEY` | 进程内随机值 | JWT 签名密钥；同上由安装向导生成（已安装实例要求 ≥32 位） |
 | `ZHY_JWT_ACCESS_HOURS` | `2` | Access Token 有效期（小时） |
 | `ZHY_JWT_REFRESH_DAYS` | `30` | Refresh Token 有效期（天） |
 | `ZHY_DEFAULT_QUOTA` | `5368709120`（5GiB） | 默认用户配额（字节）；仅影响新建用户/安装时超管 |

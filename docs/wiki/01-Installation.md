@@ -83,7 +83,9 @@ docker run -d \
 
 > `ZHY_ADMIN_PASSWORD` 必填：弱口令（如 `admin123`、`Admin12345`、`password123` 等）会在静默安装时被拒绝（业务码 `2011`）。生产环境建议同时设置 `ZHY_ENV=production` 并在 `ZHY_CORS_ORIGINS` 中填写实际访问来源（逗号分隔多个）。
 
-首次启动自动完成安装（MySQL root 授权、建库建表、初始化超管账号），访问 `http://<服务器IP>:8080` 即可使用。可用标签：`latest`、`1.3.4`、`1.3.3`、`1.3.2`、`1.3.1`、`1.3.0`、`1.2.0`。
+首次启动自动完成安装（初始化内置 MySQL、创建最小权限账号、建库建表、初始化超管账号），访问 `http://<服务器IP>:8080` 即可使用。可用标签：`latest`、`1.3.5`、`1.3.4`、`1.3.3`、`1.3.2`、`1.3.1`、`1.3.0`、`1.2.0`。
+
+> **容器内权限（自 v1.3.6）**：gunicorn 以非 root 的 `zhy`（UID 10001）运行，Redis 以 `redis` 用户运行，nginx worker 以 `www-data` 运行；仅 nginx master、mysqld、supervisord 需要保留 root/自身服务账号。MySQL 的 `root` 首次启动即设置随机密码（写入容器内 `instance/.mysql-root`，权限 `0600`），应用使用仅授权 `zhycloud` 库的 `zhy` 账号（密码见 `instance/.mysql-app`）。升级旧数据卷时，入口脚本会自动修正卷属主并把安装配置中的 root 连接串改写为 `zhy` 账号（原文件备份为 `config.installed.json.bak`）。
 
 ## 方式三：分步 Docker Compose 部署
 
@@ -148,6 +150,8 @@ npm run build   # 生产构建，输出 dist/
 
 生产环境用 nginx 托管 `dist/`，并将 `/api/` 反向代理到后端 5000 端口（参考容器内配置：`client_max_body_size 2g`，避免大文件上传被反代截断）。
 
+> **真实客户端 IP**：后端默认只信任 `request.remote_addr`，并依赖 `wsgi.py` 中 `ProxyFix(x_for=1)` 解析**一层**可信代理写入的 `X-Forwarded-For`。手动部署时请让 nginx **覆盖**该头（`proxy_set_header X-Forwarded-For $remote_addr;`），多级代理需相应调整 `x_for` 跳数；同时后端 5000 端口不要直接对公网开放，否则客户端伪造 `X-Forwarded-For` 可绕过登录限频。仅当代理无法配合 ProxyFix 时才设置 `ZHY_TRUST_XFF=1`（后端直接读取 XFF 首值），并务必确认该头由代理覆盖写入。
+
 ### 安装向导
 
 手动部署首次启动访问 `http://localhost:5000` 会进入 Web 安装向导（`/install`），依次完成：环境检测 → 数据库连接测试（SQLite / MySQL / PostgreSQL 直连 DSN）→ 存储目录校验 → 超管账号配置 → 执行安装。安装向导只可执行一次，完成后锁定（业务码 `2020`）。
@@ -168,7 +172,7 @@ npm run build   # 生产构建，输出 dist/
 
 ```bash
 curl http://<服务器IP>:8080/api/ping
-# {"code":0,"msg":"ok","data":{"version":"1.3.4","installed":true}}
+# {"code":0,"msg":"ok","data":{"version":"1.3.5","installed":true}}
 ```
 
 `deploy.sh up` 正是轮询该接口判断启动成功的。系统未安装时，除 `/api/ping` 与 `/api/setup/*` 外的业务接口统一返回 HTTP 503、业务码 `4001`。

@@ -42,10 +42,11 @@ export function restoreBackup(payload) {
 }
 
 // 上传本地备份 zip 恢复
-export function restoreBackupUpload(file, onProgress) {
+export function restoreBackupUpload(file, onProgress, allowUnsigned = false) {
   const form = new FormData()
   form.append('file', file)
   form.append('confirm', 'true')
+  form.append('allow_unsigned', allowUnsigned ? 'true' : 'false')
   return request({
     url: '/api/admin/backup/restore',
     method: 'post',

@@ -2,6 +2,37 @@
 
 本项目遵循 [语义化版本](https://semver.org/lang/zh-CN/)，所有显著变更记录于此。
 
+## v1.3.5（2026-12-06）
+
+> 主题：**安全加固与 CI 门禁**。修复 GitCode Issue #1（高危）与 Issue #2（中危）全部批次，新增三端 CI 与客户端自动发布；无数据库结构变更。
+
+### 安全
+
+- **存储型 XSS**：禁止上传 html/htm/xhtml/svg/mhtml 等可渲染后缀；文件流按白名单返回 MIME，其余强制 `attachment` + `CSP: sandbox` + `nosniff`；统一补充全站安全响应头。
+- **登录防护**：IP+账号 5 次/分限频、10 次失败锁定 15 分钟、账号全局 20 次/15 分钟；用户名/邮箱共用计数，锁定写审计日志。
+- **备份完整性**：恢复强校验 `files` 与数据库条目、逐文件 SHA-256、manifest HMAC 签名；旧版未签名包需显式「信任」；恢复不再采纳包内密钥/连接串。
+- **密钥体系**：移除公开默认密钥，未安装时使用进程内随机值；已安装实例要求两项密钥 ≥32 位；HKDF 按用途派生配置加密/分享令牌/备份签名密钥，旧密文可自动升级。
+- **安装向导**：SQLite 库文件限制在实例目录；网络 DSN 拒绝云元数据/链路本地/保留地址（`ZHY_SETUP_STRICT_NET=1` 时拒绝私网/回环）；`test-db`/`install` 限频；未安装时默认仅监听 `127.0.0.1`。
+- **真实 IP**：`client_ip()` 默认只使用 `request.remote_addr`，仅 `ZHY_TRUST_XFF=1` 时读取 `X-Forwarded-For`。
+- **容器降权**：gunicorn 以 `zhy`（UID 10001）运行、Redis 以 `redis` 运行；MySQL root 首次启动生成随机密码（`instance/.mysql-root`），应用改用仅授权 `zhycloud` 库的 `zhy` 账号（`instance/.mysql-app`）；旧数据卷自动修正属主与连接串。
+
+### 新增
+
+- **GitHub CI 门禁**：后端 pytest、前端 vitest + 构建、客户端 vitest；`main` 分支要求三项检查通过。
+- **客户端发布流水线**：推送 `v*` 标签自动构建 Windows NSIS、macOS DMG、Linux AppImage/deb/rpm（x64 + arm64）并发布 GitHub Release。
+- **macOS 安装包**：由 zip 改为 dmg 格式。
+
+### 升级说明
+
+- 旧备份包（1.3.4 及更早）恢复时需勾选「信任旧版未签名备份包」。
+- 轮换主密钥后，旧签名备份将无法通过校验，请在轮换前完成必要恢复。
+- 分享访问令牌（10 分钟有效）会因派生方式变更失效，需重新验证。
+- Docker 升级：首次启动会自动把 MySQL root 设为随机密码并迁移应用连接串，回滚文件为 `config.installed.json.bak`；请勿删除 `instance/.mysql-root` 与 `instance/.mysql-app`。
+
+### 测试
+
+- 后端 299 项、前端 25 项、客户端 131 项全部通过；三平台 CI 与客户端发布工作流已启用。
+
 ## v1.3.4（2026-12-05）
 
 > 主题：**数据库备份支持 PostgreSQL**。无破坏性变更、无数据库结构变更；已部署实例升级后可直接使用。

@@ -108,7 +108,14 @@ def _log_download(node: FileNode, share_id: int | None) -> None:
 
 @bp.get("/file/stream")
 def file_stream():
-    """文件流读取（内联）：归属用户或有效分享访客；支持 Range 断点。"""
+    """文件流读取：归属用户或有效分享访客；支持 Range 断点。
+
+    响应策略（防同源存储型 XSS）：
+    - 仅 INLINE_MIME_TYPES 白名单内的类型内联返回，MIME 由文件后缀显式决定，
+      不依赖物理路径（blob 路径无扩展名、存量路径带原扩展名）；
+    - 其余类型一律 application/octet-stream + attachment，并附加 CSP sandbox，
+      即使被浏览器打开也不会执行脚本。
+    """
     node, _access, share = _resolve_access()
     if node.is_folder:
         raise ApiError("文件夹不支持流读取", code=CODE_FOLDER)
@@ -119,7 +126,26 @@ def file_stream():
         raise ApiError("物理文件已丢失", code=3204, http_status=410)
 
     _log_download(node, share.id if share else None)
-    return send_file(path, as_attachment=False, conditional=True)
+
+    suffix = (node.file_suffix or "").lower() or file_service.storage_service.extract_suffix(
+        node.file_name
+    )
+    inline_type = current_app.config["INLINE_MIME_TYPES"].get(suffix)
+    if inline_type:
+        response = send_file(
+            path, mimetype=inline_type, as_attachment=False, conditional=True
+        )
+    else:
+        response = send_file(
+            path,
+            mimetype="application/octet-stream",
+            as_attachment=True,
+            download_name=node.file_name,
+            conditional=True,
+        )
+        response.headers["Content-Security-Policy"] = "sandbox; default-src 'none'"
+    response.headers["X-Content-Type-Options"] = "nosniff"
+    return response
 
 
 @bp.post("/file/save")

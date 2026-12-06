@@ -1,10 +1,11 @@
 """配置加载链：环境变量 > instance/config.installed.json > 代码默认值。"""
 import json
 import os
+import secrets
 from datetime import timedelta
 from pathlib import Path
 
-ZHY_VERSION = "1.3.4"
+ZHY_VERSION = "1.3.5"
 
 # 后端根目录（backend/）
 BASE_DIR = Path(__file__).resolve().parent.parent
@@ -15,16 +16,34 @@ DEFAULT_STORAGE_DIR = BASE_DIR / "storage"
 # 安装向导落盘配置
 INSTALLED_CONFIG_PATH = INSTANCE_DIR / "config.installed.json"
 
-# 禁止上传的文件后缀（可执行文件 / 脚本）
+# 禁止上传的文件后缀（可执行文件 / 脚本 / 浏览器可渲染类型）
+# 可渲染类型（html/svg/mhtml 等）若允许内联返回，会形成同源存储型 XSS，
+# 因此上传阶段一律拒绝；存量文件由 file_stream 强制下载兜底。
 DENIED_EXTENSIONS = {
     "exe", "bat", "cmd", "com", "scr", "msi", "vbs", "ps1",
     "sh", "bash", "py", "pyc", "pyo", "jar", "app", "dll", "so",
     "php", "jsp", "asp", "aspx", "js", "vb", "wsf",
+    "html", "htm", "xhtml", "xht", "shtml", "svg", "svgz", "mhtml", "mht",
+}
+
+# 允许内联预览（inline）的后缀 → MIME；不在表内的一律强制下载（attachment）。
+# 注意：不包含 svg/html 等可执行脚本的类型；PDF 保持 inline 但不加 CSP sandbox，
+# 兼容浏览器内置阅读器（其自身隔离 PDF 脚本）。
+INLINE_MIME_TYPES = {
+    "jpg": "image/jpeg", "jpeg": "image/jpeg", "png": "image/png",
+    "gif": "image/gif", "webp": "image/webp", "bmp": "image/bmp",
+    "mp4": "video/mp4", "webm": "video/webm", "mov": "video/quicktime",
+    "mp3": "audio/mpeg", "wav": "audio/wav", "ogg": "audio/ogg",
+    "flac": "audio/flac", "aac": "audio/aac", "m4a": "audio/mp4",
+    "txt": "text/plain; charset=utf-8", "md": "text/plain; charset=utf-8",
+    "csv": "text/plain; charset=utf-8", "log": "text/plain; charset=utf-8",
+    "rtf": "text/plain; charset=utf-8",
+    "pdf": "application/pdf",
 }
 
 # 各类文件分类（用于前端分类筛选与插件匹配）
 CATEGORY_EXTENSIONS = {
-    "image": {"jpg", "jpeg", "png", "gif", "webp", "bmp", "svg"},
+    "image": {"jpg", "jpeg", "png", "gif", "webp", "bmp"},
     "video": {"mp4", "flv", "mov", "avi", "mkv", "webm", "wmv"},
     "document": {
         "pdf", "doc", "docx", "xls", "xlsx", "ppt", "pptx",
@@ -78,36 +97,50 @@ def build_config() -> dict:
         or installed.get("storage_dir")
         or str(DEFAULT_STORAGE_DIR)
     )
-    secret_key = (
-        os.environ.get("ZHY_SECRET_KEY")
-        or installed.get("secret_key")
-        or "dev-insecure-secret-please-run-setup"
-    )
-    jwt_secret_key = (
-        os.environ.get("ZHY_JWT_SECRET_KEY")
-        or installed.get("jwt_secret_key")
-        or "dev-insecure-jwt-secret-please-run-setup"
-    )
+    # 密钥来源：环境变量 > 安装配置 > 进程内临时随机值。
+    # 源码中不再保留公开默认密钥：未安装阶段即使用一次性随机值，
+    # 即使该阶段被探测也无法用公开字符串伪造令牌。
+    env_secret_key = os.environ.get("ZHY_SECRET_KEY")
+    env_jwt_secret_key = os.environ.get("ZHY_JWT_SECRET_KEY")
+    installed_path = _resolve_installed_config_path()
+    installed_flag = installed_path.is_file()
 
-    # M4：已安装但密钥仍为代码内公开回退值 → 安装配置缺失/损坏，拒绝启动
-    if (
-        secret_key == "dev-insecure-secret-please-run-setup"
-        or jwt_secret_key == "dev-insecure-jwt-secret-please-run-setup"
-    ) and _resolve_installed_config_path().is_file():
+    secret_key = env_secret_key or installed.get("secret_key")
+    jwt_secret_key = env_jwt_secret_key or installed.get("jwt_secret_key")
+
+    # M4：已安装但密钥缺失/为空 → 安装配置缺失或损坏，拒绝启动
+    if installed_flag and (not secret_key or not jwt_secret_key):
         raise RuntimeError(
-            "检测到系统已安装但密钥仍为默认回退值：instance/config.installed.json "
-            "缺失或内容异常，请恢复该文件（权限 0600）或重新安装，禁止以公开密钥运行"
+            "检测到系统已安装但密钥缺失：instance/config.installed.json "
+            "内容异常，请恢复该文件（权限 0600）或重新安装，禁止以弱密钥运行"
         )
-    # 生产环境安装向导前以显式短密钥启动时，仅放行但打强警告
-    if (
-        len(secret_key) < 16 or len(jwt_secret_key) < 24
-    ) and not _resolve_installed_config_path().is_file():
-        if os.environ.get("ZHY_ENV", "production") == "production":
-            import logging
 
-            logging.getLogger("zhy.config").warning(
-                "生产环境使用短密钥启动：请尽快完成安装向导以生成强随机密钥"
-            )
+    secret_key = secret_key or secrets.token_urlsafe(48)
+    jwt_secret_key = jwt_secret_key or secrets.token_urlsafe(48)
+
+    is_production = os.environ.get("ZHY_ENV", "production") == "production"
+    weak_values = {
+        "dev-insecure-secret-please-run-setup",
+        "dev-insecure-jwt-secret-please-run-setup",
+        "",
+    }
+    # 已安装实例：密钥必须足够长且非历史公开默认值
+    if installed_flag and (
+        len(secret_key) < 32
+        or len(jwt_secret_key) < 32
+        or secret_key in weak_values
+        or jwt_secret_key in weak_values
+    ):
+        raise RuntimeError(
+            "密钥强度不足：SECRET_KEY / JWT_SECRET_KEY 至少 32 位且不得使用默认值，"
+            "请重新生成后写入 instance/config.installed.json（权限 0600）"
+        )
+    # 未安装实例：生产环境显式配置的短密钥同样拒绝（测试/开发环境放行）
+    if not installed_flag and is_production:
+        if env_secret_key is not None and len(env_secret_key) < 32:
+            raise RuntimeError("ZHY_SECRET_KEY 至少需要 32 位字符，请使用强随机密钥")
+        if env_jwt_secret_key is not None and len(env_jwt_secret_key) < 32:
+            raise RuntimeError("ZHY_JWT_SECRET_KEY 至少需要 32 位字符，请使用强随机密钥")
 
     default_quota = installed.get("default_quota", 5 * 1024 ** 3)
     try:
@@ -166,6 +199,7 @@ def build_config() -> dict:
             "ZHY_ALLOW_REGISTER", bool(installed.get("allow_register", False))
         ),
         "DENIED_EXTENSIONS": DENIED_EXTENSIONS,
+        "INLINE_MIME_TYPES": INLINE_MIME_TYPES,
         "CATEGORY_EXTENSIONS": CATEGORY_EXTENSIONS,
         # 插件
         "PLUGIN_DIRS": [

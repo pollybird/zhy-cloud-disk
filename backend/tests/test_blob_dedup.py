@@ -470,3 +470,36 @@ def test_blob_adopt_hashless_backfill(app):
         refreshed = db.session.get(FileNode, nid)
         assert refreshed.file_hash == h
         assert storage_service.is_blob_path(refreshed.save_path)
+
+
+def test_blob_adopt_full_converges_beyond_single_batch(app):
+    """批次 3：--full 循环处理，一次运行收敛超过 HASH_BATCH 的存量文件。"""
+    from app.models.file_node import FileNode
+
+    tag = uuid.uuid4().hex[:8]
+    ids: list[int] = []
+    with app.app_context():
+        user_dir = storage_service.user_dir(1)
+        for i in range(12):
+            content = f"full-{tag}-{i}".encode() * 20
+            path = user_dir / f"{uuid.uuid4().hex}.dat"
+            path.write_bytes(content)
+            node = FileNode(
+                user_id=1, department_id=None, file_name=f"{tag}_{i}.dat",
+                file_suffix="dat", file_size=len(content), save_path=str(path),
+                file_hash=None, is_folder=False, parent_id=None, status="normal",
+            )
+            db.session.add(node)
+        db.session.commit()
+        ids = [
+            n.id for n in db.session.query(FileNode)
+            .filter(FileNode.file_name.like(f"{tag}_%")).all()
+        ]
+
+        stats = blob_adopt.run_full()
+        assert stats["rounds"] >= 2
+        assert stats["hash_backfilled"] >= 12
+        for nid in ids:
+            refreshed = db.session.get(FileNode, nid)
+            assert refreshed.file_hash
+            assert storage_service.is_blob_path(refreshed.save_path)

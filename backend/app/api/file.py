@@ -270,6 +270,7 @@ def download():
         download_name=node.file_name,
         conditional=True,
     )
+    response.headers["X-Content-Type-Options"] = "nosniff"
     return response
 
 
@@ -407,12 +408,14 @@ def version_download():
     else:
         download_name = f"{node.file_name}_{stamp}"
 
-    return send_file(
+    response = send_file(
         path,
         as_attachment=True,
         download_name=download_name,
         conditional=True,
     )
+    response.headers["X-Content-Type-Options"] = "nosniff"
+    return response
 
 
 @bp.post("/file/version/restore")

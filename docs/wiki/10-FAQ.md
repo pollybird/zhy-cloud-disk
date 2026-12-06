@@ -154,6 +154,8 @@ JWT access token 默认 2 小时、refresh token 30 天；客户端遇 401 会**
 
 排障建议顺序：先 `ping` 判断进程存活 → 看日志定位报错 → `shell` 进容器查文件系统与数据库 → 必要时 `restart`。涉及数据损坏时优先走 [备份与恢复](./06-Backup-Restore.md) 的恢复流程而非手工修库。
 
+> 容器内数据库凭据：应用账号 `zhy` 的密码保存在 `instance/.mysql-app`，MySQL root 密码保存在 `instance/.mysql-root`（均 `0600`，随 `app-instance` 卷持久化，勿删除）。应用进程以非 root 的 `zhy` 用户运行，手工 `chown` 数据卷后重启即可恢复权限一致性。
+
 ## 相关页面
 
 - [安装部署](./01-Installation.md) · [备份与恢复](./06-Backup-Restore.md) · [桌面客户端](./04-Desktop-Client.md) · [API 参考（错误码）](./07-API-Reference.md#业务错误码总表)

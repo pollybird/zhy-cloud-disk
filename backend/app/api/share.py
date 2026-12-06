@@ -81,9 +81,11 @@ def download():
     )
     db.session.commit()
 
-    return send_file(
+    response = send_file(
         path,
         as_attachment=True,
         download_name=node.file_name,
         conditional=True,
     )
+    response.headers["X-Content-Type-Options"] = "nosniff"
+    return response
