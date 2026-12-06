@@ -1,0 +1,93 @@
+name: Release Client
+
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release-client-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  build:
+    name: 构建客户端（${{ matrix.platform }}）
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: windows-latest
+            platform: windows
+            script: package:win
+          - os: macos-latest
+            platform: macos
+            script: package:mac
+          - os: ubuntu-latest
+            platform: linux
+            script: package:linux
+    env:
+      # 无签名证书时跳过 macOS 签名自动探测，避免构建失败
+      CSC_IDENTITY_AUTO_DISCOVERY: "false"
+    defaults:
+      run:
+        working-directory: client
+    steps:
+      - uses: actions/checkout@v4
+      - name: 安装 Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: "20"
+          cache: npm
+          cache-dependency-path: client/package-lock.json
+      - name: 安装 rpm 打包依赖
+        if: runner.os == 'Linux'
+        run: sudo apt-get update && sudo apt-get install -y rpm
+      - name: 安装依赖
+        run: npm ci
+      - name: 构建安装包
+        run: npm run ${{ matrix.script }}
+      - name: 收集产物
+        shell: bash
+        run: |
+          mkdir -p dist
+          find build -maxdepth 1 -type f \( \
+            -name '*.exe' -o -name '*.dmg' -o -name '*.AppImage' \
+            -o -name '*.deb' -o -name '*.rpm' \) -exec cp {} dist/ \;
+          ls -lh dist
+      - name: 上传构建产物
+        uses: actions/upload-artifact@v4
+        with:
+          name: client-${{ matrix.platform }}
+          path: client/dist/*
+          if-no-files-found: error
+
+  release:
+    name: 发布 GitHub Release
+    needs: build
+    if: startsWith(github.ref, 'refs/tags/')
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: write
+    steps:
+      - name: 下载全部平台产物
+        uses: actions/download-artifact@v4
+        with:
+          path: dist
+          merge-multiple: true
+      - name: 创建或更新 Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          ls -lh dist
+          if gh release view "$GITHUB_REF_NAME" >/dev/null 2>&1; then
+            gh release upload "$GITHUB_REF_NAME" dist/* --clobber
+          else
+            gh release create "$GITHUB_REF_NAME" dist/* \
+              --title "$GITHUB_REF_NAME" --generate-notes
+          fi

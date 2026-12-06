@@ -23,7 +23,7 @@ nsis:
   artifactName: ZhyCloudDisk-Client-${version}-win-${arch}-setup.${ext}
 mac:
   target:
-    - target: zip
+    - target: dmg
       arch: [x64, arm64]
   icon: resources/icon.png
   category: public.app-category.productivity

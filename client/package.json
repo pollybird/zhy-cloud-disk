@@ -18,7 +18,7 @@
     "package": "electron-vite build && electron-builder",
     "package:win": "electron-vite build && electron-builder --win nsis",
     "package:linux": "electron-vite build && electron-builder --linux AppImage deb rpm",
-    "package:mac": "electron-vite build && electron-builder --mac zip"
+    "package:mac": "electron-vite build && electron-builder --mac dmg"
   },
   "dependencies": {
     "@element-plus/icons-vue": "^2.3.1",
