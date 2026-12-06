@@ -65,9 +65,6 @@ jobs:
     defaults:
       run:
         working-directory: client
-    env:
-      # 测试中 electron 模块被 mock，无需下载 Electron 二进制，节省时间
-      ELECTRON_SKIP_BINARY_DOWNLOAD: "1"
     steps:
       - uses: actions/checkout@v4
       - name: 安装 Node.js
