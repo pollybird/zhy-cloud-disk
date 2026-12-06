@@ -75,6 +75,7 @@ jobs:
     permissions:
       contents: write
     steps:
+      - uses: actions/checkout@v4
       - name: 下载全部平台产物
         uses: actions/download-artifact@v4
         with:
