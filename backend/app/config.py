@@ -5,7 +5,7 @@ import secrets
 from datetime import timedelta
 from pathlib import Path
 
-ZHY_VERSION = "1.3.4"
+ZHY_VERSION = "1.3.5"
 
 # 后端根目录（backend/）
 BASE_DIR = Path(__file__).resolve().parent.parent
