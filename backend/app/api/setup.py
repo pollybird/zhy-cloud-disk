@@ -4,6 +4,7 @@ from flask import Blueprint, current_app, request
 from ..config import ZHY_VERSION
 from ..services import setup_service
 from ..utils.errors import ApiError
+from ..utils.ratelimit import rate_limit
 from ..utils.response import success
 
 bp = Blueprint("setup", __name__, url_prefix="/api/setup")
@@ -31,6 +32,7 @@ def environment():
 def test_db():
     """测试数据库连接与写权限（仅未安装时可用）。"""
     _ensure_not_installed()
+    rate_limit("setup-test-db", limit=10, window=60)
     payload = request.get_json(silent=True) or {}
     # 支持直连 DSN
     if payload.get("database_uri"):
@@ -46,6 +48,7 @@ def test_db():
 def install():
     """执行安装：写配置、建表、创建超级管理员（仅未安装时可调用一次）。"""
     _ensure_not_installed()
+    rate_limit("setup-install", limit=5, window=60)
     payload = request.get_json(silent=True) or {}
     result = setup_service.run_installation(current_app, payload)
     return success(result, msg="安装完成")

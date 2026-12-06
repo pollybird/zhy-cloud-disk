@@ -98,6 +98,9 @@ def create_app(config_overrides: dict | None = None) -> Flask:
     # 故无条件注册（兼容先建应用后执行安装向导的流程）。
     _register_metrics_hooks(app)
 
+    # 安全响应头：Docker 部署由 nginx 下发，此处保证直连/自建反代场景同样生效
+    _register_security_headers(app)
+
     # 注册蓝图
     from .api import register_blueprints
 
@@ -156,6 +159,30 @@ def _register_plugin_gate(app: Flask) -> None:
             except Exception:
                 raise ApiError("请先登录", code=4010, http_status=401)
         return None
+
+
+def _register_security_headers(app: Flask) -> None:
+    """统一安全响应头（与 Dockerfile 中 nginx 配置同值）。
+
+    仅补缺失项：file_stream 等端点已显式设置的 CSP/X-Content-Type-Options
+    不会被覆盖（setdefault 语义）。
+    """
+    _DEFAULT_HEADERS = {
+        "X-Content-Type-Options": "nosniff",
+        "X-Frame-Options": "SAMEORIGIN",
+        "Referrer-Policy": "strict-origin-when-cross-origin",
+        "Content-Security-Policy": (
+            "default-src 'self'; object-src 'none'; "
+            "frame-ancestors 'self'; base-uri 'self'"
+        ),
+    }
+
+    @app.after_request
+    def _security_headers(response):
+        for name, value in _DEFAULT_HEADERS.items():
+            if name not in response.headers:
+                response.headers[name] = value
+        return response
 
 
 def _register_metrics_hooks(app: Flask) -> None:

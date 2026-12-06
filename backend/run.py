@@ -16,9 +16,14 @@ def run_server() -> None:
 
     app = create_app()
     maybe_auto_install(app)
-    host = os.environ.get("ZHY_HOST", "0.0.0.0")
+    # M-6：未安装时默认仅监听回环，避免安装向导（含建库）暴露到公网；
+    # 需要远程安装时显式设置 ZHY_HOST（建议配合防火墙/SSH 隧道）。
+    default_host = "0.0.0.0" if is_installed() else "127.0.0.1"
+    host = os.environ.get("ZHY_HOST") or default_host
     port = int(os.environ.get("ZHY_PORT", "5000"))
     debug = os.environ.get("ZHY_ENV", "production") == "development"
+    if host == "127.0.0.1" and not is_installed():
+        print("安装向导未完成：默认仅监听 127.0.0.1，远程安装请设置 ZHY_HOST 或使用 SSH 隧道。")
     app.run(host=host, port=port, debug=debug)
 
 

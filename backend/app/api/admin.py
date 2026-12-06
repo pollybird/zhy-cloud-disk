@@ -155,6 +155,13 @@ def admin_restore_backup():
             code=CODE_CONFIRM, http_status=400,
         )
 
+    raw_unsigned = (
+        request.form.get("allow_unsigned")
+        if request.content_type and "multipart" in request.content_type
+        else payload.get("allow_unsigned")
+    )
+    allow_unsigned = str(raw_unsigned).lower() in ("1", "true", "yes")
+
     ephemeral_path = None
     try:
         uploaded = request.files.get("file") if request.content_type and "multipart" in request.content_type else None
@@ -198,7 +205,9 @@ def admin_restore_backup():
                 code=CODE_BAD_PACKAGE,
             )
 
-        result = backup_service.restore_from_package(zip_path)
+        result = backup_service.restore_from_package(
+            zip_path, allow_unsigned=allow_unsigned
+        )
     except backup_service.BackupError as e:
         raise _api_backup_error(e) from e
     finally:
@@ -207,6 +216,26 @@ def admin_restore_backup():
                 ephemeral_path.unlink(missing_ok=True)
             except OSError:
                 pass
+
+    # 恢复属于高危操作：写入操作日志（尽力而为，库已被覆盖，失败不影响响应）
+    try:
+        from ..services import log_service
+        from ..utils.decorators import current_user
+
+        user = current_user()
+        if user is not None:
+            log_service.record(
+                user.id,
+                "backup_restore",
+                "backup",
+                detail={
+                    "db_type": result.get("db_type"),
+                    "backup_time": result.get("backup_time"),
+                    "allow_unsigned": allow_unsigned,
+                },
+            )
+    except Exception:
+        current_app.logger.warning("恢复操作日志写入失败", exc_info=True)
 
     # 响应已发出后再退出，为客户端留出接收时间
     backup_service.schedule_exit(2.0)

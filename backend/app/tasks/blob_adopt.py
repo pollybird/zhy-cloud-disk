@@ -196,3 +196,54 @@ def run() -> dict:
         **recon,
         "orphan_blobs_removed": orphans,
     }
+
+
+def run_full(sleep_seconds: float = 0.0) -> dict:
+    """全量收敛：循环执行 run() 直至无待处理文件（升级后一次性执行）。
+
+    单轮仍受 HASH_BATCH / ADOPT_BATCH 限流，避免长事务与 IO 峰值；
+    每轮之间可选休眠，统计值为累计结果。
+    """
+    import time
+
+    keys = (
+        "hash_backfilled",
+        "groups_merged",
+        "refcount_fixed",
+        "zero_ref_removed",
+        "orphan_blobs_removed",
+    )
+    totals = {"rounds": 0, **{k: 0 for k in keys}}
+    while True:
+        stats = run()
+        totals["rounds"] += 1
+        for k in keys:
+            totals[k] += int(stats.get(k, 0))
+        if stats["hash_backfilled"] == 0 and stats["groups_merged"] == 0:
+            break
+        if sleep_seconds > 0:
+            time.sleep(sleep_seconds)
+    return totals
+
+
+def main(argv: list[str] | None = None) -> int:
+    """CLI：python -m app.tasks.blob_adopt [--full] [--sleep 秒]"""
+    import argparse
+    import json
+
+    parser = argparse.ArgumentParser(description="存量文件 blob 收敛与对账")
+    parser.add_argument("--full", action="store_true", help="循环执行直至无待处理文件")
+    parser.add_argument("--sleep", type=float, default=0.0, help="每轮之间的休眠秒数")
+    args = parser.parse_args(argv)
+
+    from .. import create_app
+
+    app = create_app()
+    with app.app_context():
+        stats = run_full(sleep_seconds=args.sleep) if args.full else run()
+    print(json.dumps(stats, ensure_ascii=False))
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

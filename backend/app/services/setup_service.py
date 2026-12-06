@@ -5,10 +5,12 @@
 任何前置步骤失败都会回滚运行期状态与 SQLite 半成品文件。
 """
 import fcntl
+import ipaddress
 import json
 import os
 import platform
 import shutil
+import socket
 import sys
 import tempfile
 import threading
@@ -17,6 +19,7 @@ from pathlib import Path
 from urllib.parse import quote_plus
 
 from sqlalchemy import create_engine, text
+from sqlalchemy.engine import make_url
 from sqlalchemy.exc import SQLAlchemyError
 
 from ..config import (
@@ -158,10 +161,90 @@ def _db_type_of_uri(uri: str) -> str:
     raise ApiError(f"无法识别的数据库连接串：{uri.split(':', 1)[0]}", code=2005)
 
 
+_SETUP_URI_MAX = 2048
+_METADATA_IPS = {
+    ipaddress.ip_address("169.254.169.254"),
+    ipaddress.ip_address("fd00:ec2::254"),
+}
+
+
+def _check_db_ip(raw: str, strict: bool) -> None:
+    try:
+        ip = ipaddress.ip_address(raw.split("%", 1)[0])
+    except ValueError:
+        raise ApiError("数据库主机地址不合法", code=2005)
+    if ip in _METADATA_IPS:
+        raise ApiError("数据库地址指向云元数据服务，已拒绝", code=2005)
+    if ip.is_link_local or ip.is_multicast or ip.is_unspecified or ip.is_reserved:
+        raise ApiError("数据库地址为保留/链路本地地址，已拒绝", code=2005)
+    if strict and (ip.is_private or ip.is_loopback):
+        raise ApiError(
+            "严格模式下不允许连接内网/回环数据库地址，"
+            "如为内部部署请移除 ZHY_SETUP_STRICT_NET",
+            code=2005,
+        )
+
+
+def validate_db_target(uri: str, db_type: str) -> None:
+    """安装向导连接目标约束（M-6）：防 SSRF 与任意路径建库。
+
+    - SQLite：文件必须落在实例目录内，拒绝 file: URI 与目录穿越；
+    - 网络库：解析 DNS 后拒绝元数据、链路本地、组播与保留地址；
+      内网/回环默认放行（兼容同机/内网部署），ZHY_SETUP_STRICT_NET=1 时一并拒绝。
+    """
+    if not isinstance(uri, str) or not uri.strip() or len(uri) > _SETUP_URI_MAX:
+        raise ApiError("数据库连接串不合法", code=2005)
+    try:
+        url = make_url(uri)
+    except Exception:  # noqa: BLE001 - SQLAlchemy 解析异常类型不固定
+        raise ApiError("数据库连接串不合法", code=2005)
+
+    if db_type == "sqlite":
+        database = (url.database or "").strip()
+        if (
+            not database
+            or database == ":memory:"
+            or database.startswith("file:")
+            or "://" in database
+        ):
+            raise ApiError("SQLite 仅支持在实例目录内创建数据库文件", code=2005)
+        instance_dir = _resolve_instance_dir().resolve()
+        candidate = Path(database)
+        if not candidate.is_absolute():
+            candidate = instance_dir / candidate
+        try:
+            candidate.resolve().relative_to(instance_dir)
+        except ValueError:
+            raise ApiError("SQLite 数据库文件必须位于实例目录内", code=2005)
+        return
+
+    host = (url.host or "").strip()
+    if not host:
+        raise ApiError("数据库主机不能为空", code=2003)
+    host = host.strip("[]")
+    port = url.port or (3306 if db_type == "mysql" else 5432)
+    strict = os.environ.get("ZHY_SETUP_STRICT_NET", "").lower() in {
+        "1", "true", "yes", "on",
+    }
+
+    try:
+        ipaddress.ip_address(host)
+        addresses = [host]
+    except ValueError:
+        try:
+            infos = socket.getaddrinfo(host, port, type=socket.SOCK_STREAM)
+        except socket.gaierror:
+            raise ApiError("数据库主机无法解析，请检查地址", code=2005)
+        addresses = sorted({info[4][0] for info in infos})
+    for addr in addresses:
+        _check_db_ip(addr, strict)
+
+
 def test_database(db_type: str, uri: str) -> None:
     """真实建立连接，并执行临时表写操作验证账号权限。"""
     if db_type not in _WRITE_PROBE_SQL:
         raise ApiError("不支持的数据库类型", code=2001)
+    validate_db_target(uri, db_type)
     engine = None
     try:
         engine = create_engine(uri)
@@ -254,6 +337,33 @@ def run_installation(app, payload: dict) -> dict:
         lock_file.close()
 
 
+def _docker_database_uri() -> str:
+    """Docker 一体化镜像的数据库连接串（M-5）。
+
+    优先使用启动包装注入的 ``ZHY_DATABASE_URL``（最小权限账号），
+    其次读取 ``mysql-init.sh`` 落盘的 ``instance/.mysql-app``。
+    不再使用 root 空密码连接。
+    """
+    uri = (os.environ.get("ZHY_DATABASE_URL") or "").strip()
+    if uri:
+        return uri
+    pwd_file = _resolve_instance_dir() / ".mysql-app"
+    try:
+        pwd = pwd_file.read_text(encoding="utf-8").strip()
+    except OSError:
+        pwd = ""
+    if not pwd:
+        raise ApiError(
+            "Docker 模式下未找到数据库应用账号（instance/.mysql-app），"
+            "请确认容器初始化脚本已执行",
+            code=2012,
+        )
+    return (
+        f"mysql+pymysql://zhy:{quote_plus(pwd)}@127.0.0.1:3306/zhycloud"
+        "?charset=utf8mb4&connect_timeout=8"
+    )
+
+
 def _do_install(app, payload: dict) -> dict:
     # 1. 校验超管信息
     admin_username = validate_username(payload.get("admin_username", ""))
@@ -262,10 +372,7 @@ def _do_install(app, payload: dict) -> dict:
 
     # Docker 模式：自动使用内置 MySQL + Redis，跳过用户数据库配置
     if os.environ.get("ZHY_DOCKER") == "1" and not payload.get("database_uri") and not payload.get("host"):
-        payload["database_uri"] = (
-            "mysql+pymysql://root@127.0.0.1:3306/zhycloud"
-            "?charset=utf8mb4&connect_timeout=8"
-        )
+        payload["database_uri"] = _docker_database_uri()
         if not payload.get("redis_url"):
             payload["redis_url"] = "redis://127.0.0.1:6379/0"
 
@@ -453,10 +560,7 @@ def maybe_auto_install(app) -> bool:
         _reject_weak_admin_password(password)  # H1：弱口令/示例值拒绝静默安装
         payload = {
             "db_type": "mysql",
-            "database_uri": (
-                "mysql+pymysql://root@127.0.0.1:3306/zhycloud"
-                "?charset=utf8mb4&connect_timeout=8"
-            ),
+            "database_uri": _docker_database_uri(),
             "admin_username": username,
             "admin_password": password,
             "admin_email": (

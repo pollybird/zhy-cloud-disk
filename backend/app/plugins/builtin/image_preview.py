@@ -10,8 +10,8 @@ class ImagePreviewPlugin(BasePlugin):
     name = "image-preview"
     version = "1.0.0"
     author = "zhyCloudDisk"
-    description = "图片在线预览：支持 jpg/jpeg/png/gif/webp/bmp/svg"
-    supported_exts = ("jpg", "jpeg", "png", "gif", "webp", "bmp", "svg")
+    description = "图片在线预览：支持 jpg/jpeg/png/gif/webp/bmp"
+    supported_exts = ("jpg", "jpeg", "png", "gif", "webp", "bmp")
     preview_type = "image"
 
 

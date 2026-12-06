@@ -3,11 +3,11 @@ from datetime import datetime, timedelta, timezone
 
 from flask import current_app
 from itsdangerous import BadSignature, SignatureExpired, URLSafeTimedSerializer
-
 from ..extensions import db
 from ..models.file_node import FileNode
 from ..models.share import Share
 from ..services.cache_service import cache_delete, cache_incr, cache_ttl
+from ..utils.crypto import derive_key
 from ..utils.errors import ApiError
 from ..utils.security import generate_token, hash_password, verify_password
 
@@ -155,17 +155,24 @@ def verify_share_password(code: str, password: str, ip: str) -> dict:
     return {"token": issue_access_token(code), "need_password": False}
 
 
+def _share_serializer() -> URLSafeTimedSerializer:
+    """分享令牌使用独立子密钥（HKDF 派生），与配置加密/Fernet 隔离。"""
+    return URLSafeTimedSerializer(
+        derive_key(current_app.config["SECRET_KEY"], "share-access"),
+        salt="share-access",
+    )
+
+
 def issue_access_token(code: str) -> str:
     """签发 10 分钟有效的分享访问令牌（仅用于匿名信息/下载）。"""
-    serializer = URLSafeTimedSerializer(current_app.config["SECRET_KEY"], salt="share-access")
-    return serializer.dumps({"code": code})
+    return _share_serializer().dumps({"code": code})
 
 
 def verify_access_token(code: str, token: str | None) -> None:
     """校验分享下载令牌与分享码匹配且未过期。"""
     if not token:
         raise ApiError("请先完成访问验证", code=CODE_PWD_REQUIRED, http_status=403)
-    serializer = URLSafeTimedSerializer(current_app.config["SECRET_KEY"], salt="share-access")
+    serializer = _share_serializer()
     try:
         payload = serializer.loads(token, max_age=_SHARE_TOKEN_MAX_AGE)
     except SignatureExpired:

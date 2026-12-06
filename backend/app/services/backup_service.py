@@ -12,8 +12,11 @@
 """
 import fnmatch
 import hashlib
+import hmac
 import io
+import json
 import os
+import re
 import shutil
 import socket
 import sqlite3
@@ -29,6 +32,7 @@ from flask import current_app
 from ..config import _resolve_instance_dir
 from ..extensions import db
 from ..models.backup_record import BackupRecord
+from ..utils.crypto import derive_key
 from . import setting_service
 
 BACKUP_DIRNAME = "backups"
@@ -721,6 +725,8 @@ def _assemble_zip(zip_path: Path, db_type: str, db_path: Path) -> None:
         "db_file": db_name,
         "files": hashes,
     }
+    # 完整性签名：覆盖 db_type/db_file/files 等关键字段，防止重打包后同步改写哈希
+    manifest["signature"] = _manifest_signature(manifest)
 
     tmp_zip = zip_path.parent / f".{zip_path.name}.part"
     tmp_zip.unlink(missing_ok=True)
@@ -970,9 +976,76 @@ def _safe_extract(zip_path: Path, target_dir: Path) -> None:
         zf.extractall(target_dir)
 
 
-def verify_package(extract_dir: Path) -> dict:
-    import json
+_SIGNED_FIELDS = ("app_version", "db_type", "db_file", "create_time", "files")
 
+
+def _manifest_signature(manifest: dict) -> str:
+    """对 manifest 关键字段做 HMAC-SHA256（密钥由 SECRET_KEY 派生，不随包分发）。"""
+    payload = {k: manifest.get(k) for k in _SIGNED_FIELDS}
+    canonical = json.dumps(
+        payload, ensure_ascii=False, sort_keys=True, separators=(",", ":")
+    ).encode("utf-8")
+    key = derive_key(current_app.config.get("SECRET_KEY") or "", "backup-manifest")
+    return hmac.new(key, canonical, hashlib.sha256).hexdigest()
+
+
+def _validate_database_snapshot(db_type: str, db_path: Path) -> None:
+    """恢复前抽检快照合法性（M-1）：拒绝空库、结构缺失或无可登录管理员的包。"""
+    if not db_path.is_file():
+        raise BackupError(f"备份包缺少数据库文件：{db_path.name}")
+
+    if db_type == "sqlite":
+        try:
+            con = sqlite3.connect(f"file:{db_path}?mode=ro", uri=True)
+        except sqlite3.Error as e:
+            raise BackupError(f"备份数据库无法打开：{e}") from e
+        try:
+            integrity = con.execute("PRAGMA integrity_check").fetchone()
+            if not integrity or integrity[0] != "ok":
+                raise BackupError("备份数据库完整性检查失败，拒绝恢复")
+            tables = {
+                row[0]
+                for row in con.execute(
+                    "SELECT name FROM sqlite_master WHERE type='table'"
+                )
+            }
+            required = {"user", "file_node", "system_setting"}
+            if not required <= tables:
+                missing = ", ".join(sorted(required - tables))
+                raise BackupError(f"备份数据库结构不完整（缺少表：{missing}），拒绝恢复")
+            admins = con.execute(
+                "SELECT COUNT(*) FROM user WHERE role='admin' AND status='active'"
+            ).fetchone()[0]
+            if not admins:
+                raise BackupError("备份数据库中没有可用的超级管理员账号，拒绝恢复")
+        except sqlite3.DatabaseError as e:
+            raise BackupError(f"备份数据库结构非法：{e}") from e
+        finally:
+            con.close()
+        return
+
+    # MySQL / PostgreSQL：只读取 dump 头部做结构抽检（表定义在插入数据之前）
+    with open(db_path, "r", encoding="utf-8", errors="ignore") as f:
+        head = f.read(8 * 1024 * 1024)
+    if db_type == "mysql":
+        ok = re.search(r"CREATE TABLE\s+`?user`?\s*\(", head) and re.search(
+            r"CREATE TABLE\s+`?file_node`?\s*\(", head
+        )
+    else:
+        ok = re.search(
+            r"CREATE TABLE\s+(?:public\.)?\"?user\"?\s*\(", head
+        ) and re.search(r"CREATE TABLE\s+(?:public\.)?\"?file_node\"?\s*\(", head)
+    if not ok:
+        raise BackupError("备份数据库结构不完整（缺少 user/file_node 表），拒绝恢复")
+
+
+def verify_package(extract_dir: Path, allow_unsigned: bool = False) -> dict:
+    """校验备份包：manifest 完整性、全量文件哈希与签名。
+
+    - `files` 必须非空并登记包内全部文件（含 config.installed.json）；
+    - 任何未登记文件、缺失文件或哈希不一致均拒绝；
+    - 新版本备份带 HMAC 签名；旧版未签名包需调用方显式 allow_unsigned。
+    """
     manifest_path = extract_dir / MANIFEST_NAME
     if not manifest_path.is_file():
         raise BackupError("备份包缺少 manifest.json，不是有效的备份文件")
@@ -980,16 +1053,48 @@ def verify_package(extract_dir: Path) -> dict:
         manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
     except (OSError, json.JSONDecodeError) as e:
         raise BackupError(f"manifest.json 解析失败：{e}") from e
+    if not isinstance(manifest, dict):
+        raise BackupError("manifest.json 格式非法")
+
     db_file = manifest.get("db_file")
     db_type = manifest.get("db_type")
     if not db_file or db_type not in ("sqlite", "mysql", "postgresql"):
         raise BackupError("manifest 中的数据库信息无效")
+
+    files = manifest.get("files")
+    if not isinstance(files, dict) or not files:
+        raise BackupError("manifest 缺少文件校验清单（files），拒绝恢复")
+    if db_file not in files:
+        raise BackupError("manifest 校验清单缺少数据库文件条目，拒绝恢复")
+
     db_path = extract_dir / db_file
     if not db_path.is_file():
         raise BackupError(f"备份包缺少数据库文件：{db_file}")
-    expected = (manifest.get("files") or {}).get(db_file)
-    if expected and _sha256(db_path) != expected:
-        raise BackupError("数据库文件校验失败（sha256 不一致），备份可能已损坏或被篡改")
+
+    # 包内实际文件必须与清单严格一一对应（多一个、少一个都拒绝）
+    disk = {}
+    for p in extract_dir.rglob("*"):
+        if p.is_file() and p != manifest_path:
+            disk[p.relative_to(extract_dir).as_posix()] = p
+    unlisted = sorted(set(disk) - set(files))
+    if unlisted:
+        raise BackupError(f"备份包包含未登记文件：{', '.join(unlisted[:3])}，拒绝恢复")
+    missing = sorted(set(files) - set(disk))
+    if missing:
+        raise BackupError(f"备份包文件缺失：{', '.join(missing[:3])}")
+    for rel, path in disk.items():
+        if _sha256(path) != files[rel]:
+            raise BackupError(f"文件校验失败（sha256 不一致）：{rel}")
+
+    signature = manifest.get("signature")
+    if signature:
+        if not hmac.compare_digest(str(signature), _manifest_signature(manifest)):
+            raise BackupError("备份包签名校验失败，包内容已被篡改，拒绝恢复")
+    elif not allow_unsigned:
+        raise BackupError(
+            "备份包未签名（可能由 1.3.4 及更早版本生成）；"
+            "如确认来源可信，请勾选「信任旧版未签名备份包」后重试"
+        )
     return manifest
 
 
@@ -1024,21 +1129,27 @@ def _pre_restore_rollback(db_type: str) -> Path | None:
     return None
 
 
-def restore_from_package(zip_path: Path) -> dict:
-    """从 zip 包恢复数据库与安装配置。返回恢复摘要。"""
+def restore_from_package(zip_path: Path, allow_unsigned: bool = False) -> dict:
+    """从 zip 包恢复数据库与安装配置。返回恢复摘要。
+
+    allow_unsigned：仅用于放行 1.3.4 及更早版本生成的未签名备份包。
+    """
     if not zip_path.is_file():
         raise BackupError("备份文件不存在")
     work_dir = backup_dir() / f".restore-{_utcnow().strftime('%Y%m%d%H%M%S%f')}"
     work_dir.mkdir(parents=True, exist_ok=True)
     try:
         _safe_extract(zip_path, work_dir)
-        manifest = verify_package(work_dir)
+        manifest = verify_package(work_dir, allow_unsigned=allow_unsigned)
         db_type = manifest["db_type"]
         current_type = _db_type()
         if db_type != current_type:
             raise BackupError(
                 f"备份数据库类型（{db_type}）与当前系统（{current_type}）不一致，无法恢复"
             )
+
+        # 恢复前抽检快照结构，避免把空库/异常库写入生产
+        _validate_database_snapshot(db_type, work_dir / manifest["db_file"])
 
         rollback = _pre_restore_rollback(db_type)
 
@@ -1095,9 +1206,13 @@ def _restore_sqlite(snapshot_path: Path) -> None:
 
 
 def _restore_installed_config(extract_dir: Path) -> None:
-    """恢复安装配置（仅当包内携带且与当前不同）。"""
-    import json
+    """恢复安装配置（M-1）：只记录差异，绝不采纳包内密钥与连接串。
 
+    早期实现会用包内 config.installed.json 整体覆盖实例配置，攻击者可借此
+    植入已知 jwt_secret_key，恢复后伪造管理员 JWT 接管系统。现改为：
+    - secret_key / jwt_secret_key / database_uri / storage_dir 一律保留本机值；
+    - 包内与本机不一致时记录告警，便于管理员发现异常备份包。
+    """
     src = extract_dir / CONFIG_NAME
     if not src.is_file():
         return
@@ -1105,18 +1220,21 @@ def _restore_installed_config(extract_dir: Path) -> None:
         payload = json.loads(src.read_text(encoding="utf-8"))
     except (OSError, json.JSONDecodeError):
         return
-    if not isinstance(payload, dict) or "database_uri" not in payload:
+    if not isinstance(payload, dict):
         return
     target = _resolve_instance_dir() / CONFIG_NAME
     current = {}
     if target.is_file():
         try:
             current = json.loads(target.read_text(encoding="utf-8"))
-        except json.JSONDecodeError:
+        except (OSError, json.JSONDecodeError):
             current = {}
-    if current != payload:
-        target.parent.mkdir(parents=True, exist_ok=True)
-        target.write_text(json.dumps(payload, ensure_ascii=False, indent=2), encoding="utf-8")
+    protected = ("secret_key", "jwt_secret_key", "database_uri", "storage_dir")
+    diff = [k for k in protected if payload.get(k) != current.get(k)]
+    if diff:
+        current_app.logger.warning(
+            "恢复包内安装配置与本机不一致，已保留本机值：%s", ", ".join(diff)
+        )
 
 
 def schedule_exit(delay: float = 2.0) -> None:

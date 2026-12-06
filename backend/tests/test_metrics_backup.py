@@ -389,7 +389,7 @@ def test_postgresql_manifest_filename_and_rollback(iso, tmp_path, monkeypatch):
         "db_file": "database.sql",
         "files": {"database.sql": backup_service._sha256(sql)},
     }), encoding="utf-8")
-    assert backup_service.verify_package(tmp_path)["db_type"] == "postgresql"
+    assert backup_service.verify_package(tmp_path, allow_unsigned=True)["db_type"] == "postgresql"
 
     def fake_snapshot(target):
         target.write_bytes(b"-- rollback\n")
