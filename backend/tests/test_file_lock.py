@@ -44,7 +44,7 @@ def app(tmp_path):
 
 @pytest.fixture
 def admin(app):
-    u = User(username="admin", password=hash_password("Admin12345"),
+    u = User(username="admin", password=hash_password("Str0ng-Test-Pw9x"),
              email="admin@test.com", role="admin", status="active")
     db.session.add(u)
     db.session.commit()

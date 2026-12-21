@@ -2,7 +2,7 @@
 from werkzeug.middleware.proxy_fix import ProxyFix
 
 from app import create_app
-from app.services.setup_service import maybe_auto_install
+from app.services.setup_service import auto_install_on_startup
 
 application = create_app()
 
@@ -13,5 +13,5 @@ application.wsgi_app = ProxyFix(
     application.wsgi_app, x_for=1, x_proto=1, x_host=1, x_port=1
 )
 
-# 容器环境变量齐全时静默完成初始化
-maybe_auto_install(application)
+# 容器环境变量齐全时静默完成初始化；失败时记录日志并以非零码退出
+auto_install_on_startup(application)

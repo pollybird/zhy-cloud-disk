@@ -64,7 +64,7 @@ def test_account_locked_after_10_failures(app):
         assert exc.value.code == 4291
         # 锁定期内即使密码正确也拒绝
         with pytest.raises(ApiError) as exc:
-            auth_service.authenticate("admin", "Admin12345")
+            auth_service.authenticate("admin", "Str0ng-Test-Pw9x")
         assert exc.value.code == 4291
 
 
@@ -75,7 +75,7 @@ def test_successful_login_clears_fail_counter(app):
                 auth_service.authenticate("admin", "bad")
             assert exc.value.code == 1103
         # 成功登录清空计数
-        auth_service.authenticate("admin", "Admin12345")
+        auth_service.authenticate("admin", "Str0ng-Test-Pw9x")
         # 重新累计：再失败 9 次仍不触发锁定（计数从 0 开始）
         for _ in range(9):
             with pytest.raises(ApiError) as exc:
@@ -101,7 +101,7 @@ def test_account_locked_across_rotating_ips(app):
     # 全局锁定后，换任意 IP、即使密码正确也拒绝
     with app.test_request_context("/api/login", environ_base={"REMOTE_ADDR": "10.7.2.2"}):
         with pytest.raises(ApiError) as exc:
-            auth_service.authenticate("admin", "Admin12345")
+            auth_service.authenticate("admin", "Str0ng-Test-Pw9x")
         assert exc.value.code == 4291
 
 

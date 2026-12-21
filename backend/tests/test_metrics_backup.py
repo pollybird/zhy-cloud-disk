@@ -167,7 +167,7 @@ def iso(tmp_path_factory):
         db.create_all()
         db.session.add(User(
             username="admin", email="admin@iso.local",
-            password=hash_password("Admin12345"), role="admin",
+            password=hash_password("Str0ng-Test-Pw9x"), role="admin",
             status="active", total_storage=5 * 1024 ** 3,
         ))
         db.session.commit()
@@ -179,7 +179,7 @@ def iso(tmp_path_factory):
 def _iso_client_headers(iso):
     c = iso.test_client()
     tok = c.post("/api/login", json={
-        "username": "admin", "password": "Admin12345",
+        "username": "admin", "password": "Str0ng-Test-Pw9x",
     }).get_json()["data"]["access_token"]
     return c, {"Authorization": f"Bearer {tok}"}
 

@@ -27,7 +27,7 @@ def _install(application, tmp_path, enabled: bool) -> None:
             "storage_dir": str(tmp_path / "storage"),
             "admin_username": "admin",
             "admin_email": "admin@test.com",
-            "admin_password": "Admin12345",
+            "admin_password": "Str0ng-Test-Pw9x",
             "department_drive_enabled": enabled,
         })
 

@@ -36,7 +36,7 @@ def app():
             "database": "test.db",
             "admin_username": "admin",
             "admin_email": "admin@test.com",
-            "admin_password": "Admin12345",
+            "admin_password": "Str0ng-Test-Pw9x",
         })
     return _app
 
@@ -63,7 +63,7 @@ def client(app):
 def admin_headers(app, client):
     """管理员 JWT 请求头。"""
     with app.app_context():
-        r = client.post("/api/login", json={"username": "admin", "password": "Admin12345"})
+        r = client.post("/api/login", json={"username": "admin", "password": "Str0ng-Test-Pw9x"})
         token = r.get_json()["data"]["access_token"]
     return {"Authorization": f"Bearer {token}"}
 
@@ -72,7 +72,7 @@ def admin_headers(app, client):
 def admin_refresh(app, client):
     """管理员 refresh token。"""
     with app.app_context():
-        r = client.post("/api/login", json={"username": "admin", "password": "Admin12345"})
+        r = client.post("/api/login", json={"username": "admin", "password": "Str0ng-Test-Pw9x"})
     return r.get_json()["data"]["refresh_token"]
 
 

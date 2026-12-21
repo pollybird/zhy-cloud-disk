@@ -83,7 +83,7 @@ docker run -d \
 
 > `ZHY_ADMIN_PASSWORD` 必填：弱口令（如 `admin123`、`Admin12345`、`password123` 等）会在静默安装时被拒绝（业务码 `2011`）。生产环境建议同时设置 `ZHY_ENV=production` 并在 `ZHY_CORS_ORIGINS` 中填写实际访问来源（逗号分隔多个）。
 
-首次启动自动完成安装（初始化内置 MySQL、创建最小权限账号、建库建表、初始化超管账号），访问 `http://<服务器IP>:8080` 即可使用。可用标签：`latest`、`1.3.5`、`1.3.4`、`1.3.3`、`1.3.2`、`1.3.1`、`1.3.0`、`1.2.0`。
+首次启动自动完成安装（初始化内置 MySQL、创建最小权限账号、建库建表、初始化超管账号），访问 `http://<服务器IP>:8080` 即可使用。可用标签：`latest`、`1.3.6`、`1.3.5`、`1.3.4`、`1.3.3`、`1.3.2`、`1.3.1`、`1.3.0`、`1.2.0`。
 
 > **容器内权限（自 v1.3.6）**：gunicorn 以非 root 的 `zhy`（UID 10001）运行，Redis 以 `redis` 用户运行，nginx worker 以 `www-data` 运行；仅 nginx master、mysqld、supervisord 需要保留 root/自身服务账号。MySQL 的 `root` 首次启动即设置随机密码（写入容器内 `instance/.mysql-root`，权限 `0600`），应用使用仅授权 `zhycloud` 库的 `zhy` 账号（密码见 `instance/.mysql-app`）。升级旧数据卷时，入口脚本会自动修正卷属主并把安装配置中的 root 连接串改写为 `zhy` 账号（原文件备份为 `config.installed.json.bak`）。
 
@@ -158,6 +158,8 @@ npm run build   # 生产构建，输出 dist/
 
 > 数据库选择：SQLite 适合小规模；MySQL / MariaDB / PostgreSQL 需自行部署。**v1.3.4 起三者的应用内备份恢复均受支持**（PostgreSQL 需安装 `postgresql-client`），生产建议 MySQL 或 PostgreSQL。
 
+> 安全提示：安装向导的 `/api/setup/test-db` 为未鉴权接口，连接失败仅返回通用提示（主机、端口、errno 等细节只写入服务端日志）。公网裸机部署且数据库不在本机/内网时，建议设置 `ZHY_SETUP_STRICT_NET=1`，一并拒绝回环与内网数据库地址，避免安装窗口被用于内网探测。
+
 ## 静默安装与健康检查
 
 满足以下条件时，容器/进程启动会自动完成安装（建库建表 + 创建超管），无需访问向导：
@@ -172,7 +174,7 @@ npm run build   # 生产构建，输出 dist/
 
 ```bash
 curl http://<服务器IP>:8080/api/ping
-# {"code":0,"msg":"ok","data":{"version":"1.3.5","installed":true}}
+# {"code":0,"msg":"ok","data":{"version":"1.3.6","installed":true}}
 ```
 
 `deploy.sh up` 正是轮询该接口判断启动成功的。系统未安装时，除 `/api/ping` 与 `/api/setup/*` 外的业务接口统一返回 HTTP 503、业务码 `4001`。
