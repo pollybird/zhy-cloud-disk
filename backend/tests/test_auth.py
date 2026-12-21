@@ -3,7 +3,7 @@ import pytest
 
 
 def test_login_success(client):
-    r = client.post("/api/login", json={"username": "admin", "password": "Admin12345"})
+    r = client.post("/api/login", json={"username": "admin", "password": "Str0ng-Test-Pw9x"})
     assert r.status_code == 200
     data = r.get_json()["data"]
     assert data["access_token"]
@@ -85,7 +85,7 @@ def test_refresh_token(client, admin_refresh):
 
 def test_change_password(client, admin_headers):
     r = client.put("/api/user/pwd", headers=admin_headers, json={
-        "old_password": "Admin12345", "new_password": "NewPass12345",
+        "old_password": "Str0ng-Test-Pw9x", "new_password": "NewPass12345",
     })
     assert r.status_code == 200
     # M3：改密后旧令牌立即失效
@@ -99,11 +99,11 @@ def test_change_password(client, admin_headers):
         "Authorization": f"Bearer {r.get_json()['data']['access_token']}"
     }
     # 旧密码失败
-    r = client.post("/api/login", json={"username": "admin", "password": "Admin12345"})
+    r = client.post("/api/login", json={"username": "admin", "password": "Str0ng-Test-Pw9x"})
     assert r.status_code == 401
     # 恢复（必须用新密码登录得到的新令牌）
     r = client.put("/api/user/pwd", headers=new_headers, json={
-        "old_password": "NewPass12345", "new_password": "Admin12345",
+        "old_password": "NewPass12345", "new_password": "Str0ng-Test-Pw9x",
     })
     assert r.status_code == 200
 

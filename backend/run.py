@@ -8,14 +8,18 @@ import getpass
 import sys
 
 from app import create_app
-from app.services.setup_service import is_installed, maybe_auto_install, run_installation
+from app.services.setup_service import (
+    auto_install_on_startup,
+    is_installed,
+    run_installation,
+)
 
 
 def run_server() -> None:
     import os
 
     app = create_app()
-    maybe_auto_install(app)
+    auto_install_on_startup(app)
     # M-6：未安装时默认仅监听回环，避免安装向导（含建库）暴露到公网；
     # 需要远程安装时显式设置 ZHY_HOST（建议配合防火墙/SSH 隧道）。
     default_host = "0.0.0.0" if is_installed() else "127.0.0.1"

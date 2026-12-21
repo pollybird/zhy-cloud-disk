@@ -24,7 +24,8 @@
 | `ZHY_ENV` | `production` | `development` 时 run.py 开启 Flask debug |
 | `ZHY_INSTANCE_DIR` | `backend/instance` | 实例目录（安装配置 `config.installed.json`、SQLite 数据文件、pre-restore 快照） |
 | `ZHY_STORAGE_DIR` | `backend/storage` | 文件存储根目录（可被安装配置覆盖；Docker 容器内为 `/app/storage`） |
-| `ZHY_HOST` / `ZHY_PORT` | `0.0.0.0` / `5000` | 仅 `python run.py` 开发服务器监听地址/端口 |
+| `ZHY_HOST` / `ZHY_PORT` | 未安装 `127.0.0.1` / 已安装 `0.0.0.0`；`5000` | 仅 `python run.py` 开发服务器监听地址/端口；安装完成前默认只监听回环 |
+| `ZHY_SETUP_STRICT_NET` | 空 | 安装向导严格网络模式：设为 `1` 时拒绝连接回环/私网数据库地址（仅允许公网地址）；公网裸机部署且数据库不在内网时建议开启 |
 | `ZHY_WEB_PORT` | `8080` | 仅 docker compose / deploy.sh：Web 端口映射（容器 80） |
 | `ZHY_BACKEND_PORT` | 不映射 | 可选后端端口映射（默认后端仅绑定容器内 `127.0.0.1:5000`） |
 

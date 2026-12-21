@@ -41,7 +41,7 @@ def app(tmp_path):
 def admin(app):
     user = User(
         username="admin",
-        password=hash_password("Admin12345"),
+        password=hash_password("Str0ng-Test-Pw9x"),
         email="admin@test.com",
         role="admin",
         status="active",

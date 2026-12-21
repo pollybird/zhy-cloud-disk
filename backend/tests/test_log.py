@@ -35,7 +35,7 @@ def app(tmp_path, monkeypatch):
             "database": "test_log.db",
             "admin_username": "admin",
             "admin_email": "admin@test.com",
-            "admin_password": "Admin12345",
+            "admin_password": "Str0ng-Test-Pw9x",
             "department_drive_enabled": True,
         })
         yield _app
@@ -164,7 +164,7 @@ class TestLogQuery:
         root, _ = tree
         permission_service.grant_permission(user_a.id, root.id, None, "read_only", admin)
 
-        r = client.post("/api/login", json={"username": "admin", "password": "Admin12345"})
+        r = client.post("/api/login", json={"username": "admin", "password": "Str0ng-Test-Pw9x"})
         admin_headers = {"Authorization": f"Bearer {r.get_json()['data']['access_token']}"}
         r = client.get("/api/log/global", headers=admin_headers)
         assert r.status_code == 200
@@ -207,7 +207,7 @@ class TestLogQuery:
         department_service.add_member(root.id, user_a.id, "", admin)
         permission_service.grant_permission(user_a.id, root.id, None, "read_only", admin)
 
-        r = client.post("/api/login", json={"username": "admin", "password": "Admin12345"})
+        r = client.post("/api/login", json={"username": "admin", "password": "Str0ng-Test-Pw9x"})
         headers = {"Authorization": f"Bearer {r.get_json()['data']['access_token']}"}
         r = client.get("/api/log/global?action=member_add", headers=headers)
         items = r.get_json()["data"]["items"]
@@ -230,7 +230,7 @@ class TestAuxEndpoints:
         root, _ = tree
         department_service.add_member(root.id, user_a.id, "", admin)
 
-        r = client.post("/api/login", json={"username": "admin", "password": "Admin12345"})
+        r = client.post("/api/login", json={"username": "admin", "password": "Str0ng-Test-Pw9x"})
         headers = {"Authorization": f"Bearer {r.get_json()['data']['access_token']}"}
         r = client.get(f"/api/department/{root.id}/candidate-users", headers=headers)
         ids = [u["id"] for u in r.get_json()["data"]]

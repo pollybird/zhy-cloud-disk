@@ -10,6 +10,7 @@
 - GitHub：<https://github.com/pollybird/zhy-cloud-disk>
 - GitCode：<https://gitcode.com/pollybird/ZhyCloudDisk>
 - Docker Hub：<https://hub.docker.com/r/pollybird/zhy-cloud-disk>（`pollybird/zhy-cloud-disk:latest`）
+- GitHub Packages（GHCR）：<https://github.com/pollybird/zhy-cloud-disk/pkgs/container/zhy-cloud-disk>（`ghcr.io/pollybird/zhy-cloud-disk:latest`）
 
 ## 技术栈
 
@@ -49,17 +50,43 @@ git clone https://gitee.com/pollybird/zhy-cloud-disk.git && cd zhyCloudDisk
 
 ### 方式二：直接使用 Docker Hub 镜像（无需构建）
 
+镜像同时提供 `linux/amd64` 与 `linux/arm64`，可任选以下仓库拉取（两仓库内容一致，生产环境建议固定版本号，避免 `latest` 漂移）：
+
 ```bash
+# Docker Hub（最新稳定版）
+docker pull pollybird/zhy-cloud-disk:latest
+
+# Docker Hub（固定版本，推荐）
+docker pull pollybird/zhy-cloud-disk:1.3.6
+
+# GitHub Container Registry（GHCR，同一镜像）
+docker pull ghcr.io/pollybird/zhy-cloud-disk:latest
+docker pull ghcr.io/pollybird/zhy-cloud-disk:1.3.6
+```
+
+可用版本标签：`latest`、`1.3.6`、`1.3.5`、`1.3.4`、`1.3.3`、`1.3.2`、`1.3.1`、`1.3.0`、`1.2.0`。
+
+启动容器前请先设置强密码（`Admin12345`、`admin123`、`password123` 等示例/弱口令已被禁止，使用后容器会拒绝启动，业务码 `2011`）：
+
+```bash
+# 生成 20 位随机密码（请留存）
+ZHY_PASSWORD=$(openssl rand -base64 18 | tr -d '/+=' | cut -c1-20)
+
 docker run -d \
   --name zhy-cloud-disk \
   -p 8080:80 \
   -e ZHY_ADMIN_USERNAME=admin \
-  -e ZHY_ADMIN_PASSWORD=Admin12345 \
+  -e ZHY_ADMIN_PASSWORD="$ZHY_PASSWORD" \
   -v zhy-instance:/app/instance \
   -v zhy-storage:/app/storage \
   -v zhy-mysql:/var/lib/mysql \
-  pollybird/zhy-cloud-disk:latest
+  pollybird/zhy-cloud-disk:1.3.6
+
+echo "初始管理员密码：$ZHY_PASSWORD"
 ```
+
+> 管理员密码要求 8–64 位且同时包含字母与数字，不能以 `admin` 开头；该密码仅首次安装时生效。
+> 也可把最后一行镜像替换为 `ghcr.io/pollybird/zhy-cloud-disk:1.3.6`，两个仓库的镜像摘要一致。
 
 首次启动自动完成安装（创建 MySQL 数据库、建表、初始化超管账号），访问 `http://<服务器IP>:8080` 即可使用。
 
@@ -272,7 +299,7 @@ client/
 | `ZHY_INSTANCE_DIR` | `backend/instance` | 实例目录（安装配置） |
 | `ZHY_STORAGE_DIR` | `backend/storage` | 文件存储根目录 |
 | `ZHY_ADMIN_USERNAME` | — | 超管用户名（静默安装） |
-| `ZHY_ADMIN_PASSWORD` | — | 超管密码（静默安装） |
+| `ZHY_ADMIN_PASSWORD` | — | 超管密码（仅首次静默安装生效）。要求 8–64 位且含字母与数字，拒绝 `Admin12345`、`admin123`、`password123` 等示例弱口令及 `admin` 前缀（业务码 `2011`） |
 | `ZHY_ADMIN_EMAIL` | — | 超管邮箱 |
 | `ZHY_DATABASE_URL` | SQLite | SQLAlchemy 连接串（Docker 模式自动使用内置 MySQL） |
 | `ZHY_REDIS_URL` | 空（内存缓存） | Redis 连接串（Docker 模式自动使用内置 Redis） |

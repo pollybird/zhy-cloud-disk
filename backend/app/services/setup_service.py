@@ -7,8 +7,10 @@
 import fcntl
 import ipaddress
 import json
+import logging
 import os
 import platform
+import re
 import shutil
 import socket
 import sys
@@ -40,6 +42,8 @@ from ..utils.validators import (
 
 # 进程内安装锁（文件锁跨进程/跨 worker 兜底）
 _install_lock = threading.Lock()
+
+logger = logging.getLogger(__name__)
 
 _WRITE_PROBE_SQL = {
     "sqlite": "CREATE TEMP TABLE _zhy_write_probe (id INTEGER PRIMARY KEY)",
@@ -240,8 +244,19 @@ def validate_db_target(uri: str, db_type: str) -> None:
         _check_db_ip(addr, strict)
 
 
+def _redact_db_error(exc: Exception) -> str:
+    """去掉连接串中的密码，供服务端日志排障使用（不回传给客户端）。"""
+    message = str(getattr(exc, "orig", exc)).replace("\n", " ")
+    message = re.sub(r"(://[^:/@\s]+:)[^@\s]+@", r"\1***@", message)
+    return message.strip()[:500]
+
+
 def test_database(db_type: str, uri: str) -> None:
-    """真实建立连接，并执行临时表写操作验证账号权限。"""
+    """真实建立连接，并执行临时表写操作验证账号权限。
+
+    该入口在未安装窗口内匿名可访问，异常信息只返回通用文案，
+    主机/端口/errno 等细节仅写服务端日志（Issue #4）。
+    """
     if db_type not in _WRITE_PROBE_SQL:
         raise ApiError("不支持的数据库类型", code=2001)
     validate_db_target(uri, db_type)
@@ -256,14 +271,23 @@ def test_database(db_type: str, uri: str) -> None:
             finally:
                 trans.rollback()
     except ModuleNotFoundError as e:
-        raise ApiError(f"数据库驱动缺失：{e.name}，请联系管理员安装", code=2006)
+        logger.error("数据库驱动缺失：%s（db_type=%s）", e.name, db_type)
+        raise ApiError("数据库驱动缺失，请联系管理员安装", code=2006)
     except SQLAlchemyError as e:
-        message = str(e.__dict__.get("orig", e))
-        # 去掉可能的连接串/密码回显
-        message = message.replace("\n", " ").strip()[:300]
-        raise ApiError(f"数据库连接或写权限校验失败：{message}", code=2007)
+        logger.warning(
+            "数据库连接/写权限校验失败（db_type=%s）：%s",
+            db_type,
+            _redact_db_error(e),
+        )
+        raise ApiError(
+            "数据库连接或写权限校验失败，请检查地址、端口、账号与权限",
+            code=2007,
+        )
     except Exception as e:  # noqa: BLE001
-        raise ApiError(f"数据库连接失败：{str(e)[:200]}", code=2007)
+        logger.warning(
+            "数据库连接失败（db_type=%s）：%s", db_type, _redact_db_error(e)
+        )
+        raise ApiError("数据库连接失败，请检查网络和数据库服务状态", code=2007)
     finally:
         if engine is not None:
             engine.dispose()
@@ -369,6 +393,8 @@ def _do_install(app, payload: dict) -> dict:
     admin_username = validate_username(payload.get("admin_username", ""))
     admin_email = validate_email(payload.get("admin_email", ""))
     admin_password = validate_password(payload.get("admin_password", ""))
+    # H-1：Web 向导与静默安装共用弱口令黑名单，拒绝示例超管密码
+    _reject_weak_admin_password(admin_password, silent=False)
 
     # Docker 模式：自动使用内置 MySQL + Redis，跳过用户数据库配置
     if os.environ.get("ZHY_DOCKER") == "1" and not payload.get("database_uri") and not payload.get("host"):
@@ -530,19 +556,29 @@ _WEAK_PASSWORDS = {
     "Admin12345", "admin123", "admin123456", "password", "password123",
     "12345678", "123456789", "qwerty123", "ChangeMe123", "changeme",
 }
+_WEAK_PASSWORDS_LOWER = {item.lower() for item in _WEAK_PASSWORDS}
 
 
-def _reject_weak_admin_password(password: str | None) -> None:
-    """静默安装的管理员密码必须为强随机值，拒绝示例值/弱口令/以 admin 开头。"""
+def _reject_weak_admin_password(password: str | None, *, silent: bool = True) -> None:
+    """超管密码必须为强随机值，拒绝示例值/弱口令/以 admin 开头。
+
+    ``silent=True`` 用于环境变量静默安装，``silent=False`` 用于 Web 安装向导；
+    两条路径共用同一黑名单，避免向导绕过 H-1 整改。
+    """
     if not password:
-        raise ApiError("未设置 ZHY_ADMIN_PASSWORD，拒绝静默安装", code=2011)
-    if password in _WEAK_PASSWORDS or password.lower().startswith("admin"):
         raise ApiError(
-            "管理员密码为示例值或弱口令，禁止静默安装；请设置强随机密码"
-            "（如 openssl rand -base64 18）",
+            "未设置 ZHY_ADMIN_PASSWORD，拒绝静默安装" if silent else "请设置管理员密码",
             code=2011,
-            http_status=400,
         )
+    normalized = password.lower()
+    if normalized in _WEAK_PASSWORDS_LOWER or normalized.startswith("admin"):
+        message = (
+            "管理员密码为示例值或弱口令，禁止静默安装；请设置强随机密码"
+            "（如 openssl rand -base64 18）"
+            if silent
+            else "管理员密码为示例值或弱口令，请改用更强的密码"
+        )
+        raise ApiError(message, code=2011, http_status=400)
     validate_password(password)
 
 
@@ -616,3 +652,18 @@ def maybe_auto_install(app) -> bool:
     run_installation(app, payload)
     app.logger.info("环境变量静默安装完成，超级管理员：%s", username)
     return True
+
+
+def auto_install_on_startup(app) -> bool:
+    """启动阶段执行静默安装，失败时记录明确日志并以非零码退出。
+
+    ``run.py`` / ``wsgi.py`` 在无请求上下文时调用本函数；若直接抛出
+    ``ApiError``（如弱口令、数据库不可用），会表现为无提示崩溃或被
+    进程管理器反复重启，因此在此统一收口（Issue #3 附带问题）。
+    """
+    try:
+        return maybe_auto_install(app)
+    except ApiError as e:
+        app.logger.error("静默安装失败，已中止启动：%s", e.msg)
+        raise SystemExit(1)
+
